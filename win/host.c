@@ -7,6 +7,8 @@
 #include <d3d11.h>
 #include <dxgi1_6.h>
 #include <d3dcompiler.h>
+#include <fcntl.h>
+#include <io.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -75,7 +77,6 @@ static LRESULT CALLBACK on_msg(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == VK_ESCAPE) g.keys |= 1u;
         if (w == VK_RETURN || w == 'R') g.keys |= 2u;
         if (w == 'L') g.keys |= 4u;
-        if (w == 'C') g.keys |= 8u;
         if (w == 'F') set_full(!g.full);
         return 0;
     case WM_SETCURSOR:
@@ -384,7 +385,7 @@ int32_t intro_frame(const float *p, size_t n, uint32_t show) {
 // Microseconds the GPU spent on a recent frame.
 uint32_t intro_gpu_us(void) { return g.gpu_us; }
 
-// Saves the frame drawn last (with `show` 0) as a BMP file.
+// Saves the frame drawn last (with `show` 0) as a BMP file. The name `-` means standard output.
 int32_t intro_save(const uint8_t *path, size_t n) {
     char name[512];
     if (n >= sizeof name) return 1;
@@ -398,7 +399,9 @@ int32_t intro_save(const uint8_t *path, size_t n) {
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(ID3D11Device_CreateTexture2D(g.dev, &d, NULL, &cpu))) {
         ID3D11DeviceContext_CopyResource(g.ctx, (ID3D11Resource *)cpu, (ID3D11Resource *)bb);
-        FILE *f = fopen(name, "wb");
+        bool out = strcmp(name, "-") == 0;
+        if (out) (void)_setmode(_fileno(stdout), _O_BINARY);
+        FILE *f = out ? stdout : fopen(name, "wb");
         if (f && SUCCEEDED(ID3D11DeviceContext_Map(g.ctx, (ID3D11Resource *)cpu, 0, D3D11_MAP_READ, 0, &m))) {
             uint32_t size = d.Width * d.Height * 4;
             BITMAPFILEHEADER fh = { .bfType = 0x4D42, .bfOffBits = 54, .bfSize = 54 + size };
@@ -410,12 +413,23 @@ int32_t intro_save(const uint8_t *path, size_t n) {
                 fwrite(row, 4, d.Width, f);
             }
             ID3D11DeviceContext_Unmap(g.ctx, (ID3D11Resource *)cpu, 0);
-            rc = 0;
+            rc = ferror(f) ? 4 : 0;
         }
-        if (f) fclose(f);
+        if (f && !out) fclose(f);
     }
     DROP(cpu); DROP(bb);
     return rc;
+}
+
+// Writes the samples to a file as they are: 32-bit floats, left and right in turn.
+int32_t intro_save_sound(const uint8_t *path, size_t n, const float *pcm, size_t count) {
+    char name[512];
+    if (n >= sizeof name) return 1;
+    memcpy(name, path, n); name[n] = 0;
+    FILE *f = fopen(name, "wb");
+    if (!f) return 2;
+    size_t done = fwrite(pcm, sizeof *pcm, count, f);
+    return fclose(f) == 0 && done == count ? 0 : 3;
 }
 
 // Keeps a copy of stereo samples at 44100 Hz. The part from frame `loop_at` on repeats for ever.

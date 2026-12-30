@@ -7,9 +7,8 @@ cbuffer P : register(b0) {
     float4 D;   // flash, brightness, orb radius, orb charge
     float4 E;   // shock ring radius, title rise, lightning, beat
     float4 F;   // caption 1, caption 2, press enter, title heat
-    float4 G;   // burst age, reduced flashes, credits, opening drop height
-    float4 H;   // flash hint, spare
-    float4 I[4];
+    float4 G;   // seconds since the burst, fewer flashes, the answer to L, spare
+    float4 H[5];
 };
 Texture2D<float> title_tex : register(t0);
 Texture2D<float> caps_tex : register(t1);
@@ -47,32 +46,21 @@ float fbm(float2 p, int n) {
 float2 rot(float2 p, float a) { float s = sin(a), c = cos(a); return float2(c * p.x - s * p.y, s * p.x + c * p.y); }
 float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0) / k; return min(a, b) - h * h * k * 0.25; }
 
-// The world darkens around the burning core, and lights up again as the burst cools.
-float gloom() { return 1 - 0.72 * saturate(max(D.w * 0.95, F.w * 1.1)); }
-
 // ---- light from the sky
 
-// With `sharp` off, the eclipse is only a soft glow: on wavy, shiny surfaces its hard edge would break
-// into patches that look like tears.
-float3 sky(float3 rd, int oct, bool sharp) {
+float3 sky(float3 rd, int oct) {
     float up = max(rd.y, 0);
-    float3 c = lerp(float3(0.083, 0.145, 0.23), float3(0.002, 0.004, 0.016), saturate(pow(up * 1.7, 0.5)));
+    float3 c = lerp(float3(0.16, 0.014, 0.017), float3(0.020, 0.005, 0.012), saturate(pow(up * 1.7, 0.5)));
     float m = dot(rd, MOON);
     float ang = acos(clamp(m, -1, 1));
-    c += float3(0.23, 0.34, 0.46) * exp(-ang * 4.0);
-    c *= gloom();
-    c += float3(1.4, 0.26, 0.045) * (sharp ? exp(-abs(ang - 0.215) * 43) : 0.55 * exp(-ang * ang * 9));
+    c += float3(0.24, 0.026, 0.018) * exp(-ang * 4.0) + float3(0.40, 0.065, 0.04) * exp(-ang * 12);
     const float R = 0.215;
-    if (sharp && ang < R + 0.01) {
+    if (ang < R + 0.01) {
         float3 mx = normalize(cross(float3(0, 1, 0), MOON)), my = cross(MOON, mx);
         float2 q = float2(dot(rd, mx), dot(rd, my)) / sin(R);
         float z = sqrt(saturate(1 - dot(q, q)));
         float land = fbm(q * 2.6 + 4, oct) * 0.75 + fbm(q * 8 + 1, oct) * 0.35;
         float3 s = lerp(float3(0.13, 0.010, 0.008), float3(0.86, 0.17, 0.085), smoothstep(0.28, 0.76, land)) * (0.40 + 0.75 * z);
-        // An occulting disk slides across the moon, leaving a molten rim.
-        float edge = length(q - float2(0.49 - 0.46 * smoothstep(1, 17, TIME), 0.035)) - 0.923;
-        s = lerp(float3(0.004, 0.006, 0.014), s * 2.6, smoothstep(-0.012, 0.012, edge));
-        s += float3(2.8, 0.68, 0.14) * exp(-abs(edge) * 55);
         c = lerp(c, s, smoothstep(R + 0.004, R - 0.004, ang));
     }
     if (rd.y > 0.01) {
@@ -80,16 +68,16 @@ float3 sky(float3 rd, int oct, bool sharp) {
         float f = fbm(u * 1.15 + float2(TIME * 0.03, -TIME * 0.05), oct + 1);
         float cloud = smoothstep(0.42, 0.78, f) * smoothstep(0.0, 0.10, rd.y);
         float rim = exp(-ang * 3.2);
-        float3 cc = float3(0.009, 0.016, 0.032) + float3(0.12, 0.17, 0.25) * rim * (1 - smoothstep(0.5, 0.8, f)) * 0.9;
+        float3 cc = float3(0.018, 0.004, 0.007) + float3(0.42, 0.055, 0.035) * rim * (1 - smoothstep(0.5, 0.8, f)) * 0.9;
         cc += E.z * float3(1.5, 0.75, 0.95) * pow(saturate(f * 1.3), 3) * exp(-6 * abs(u.x - 1.2 * sin(floor(TIME * 0.7) * 5.1)) * 0.25);
-        c = lerp(c, cc * gloom(), cloud * 0.85);
+        c = lerp(c, cc, cloud * 0.85);
     }
     return c;
 }
 
 // The sky plus lamps behind the camera that only shiny things see, as in a photo studio.
 float3 studio(float3 rd) {
-    float3 c = sky(rd, 2, false);
+    float3 c = sky(rd, 2);
     float3 l = normalize(float3(-0.45, 0.62, -0.70)), x = normalize(cross(float3(0, 1, 0), l)), y = cross(l, x);
     float2 q = float2(dot(rd, x), dot(rd, y)) / max(dot(rd, l), 0.001);
     if (dot(rd, l) > 0) c += float3(3.4, 2.7, 2.5) * smoothstep(0.62, 0.42, abs(q.x)) * smoothstep(0.30, 0.16, abs(q.y));
@@ -168,9 +156,7 @@ float title_2d(float2 q) {
 float title(float3 p) {
     if (E.y <= 0.001) return 1e3;
     float3 q = p - TITLE;
-    // The outer letters emerge last. Stretch the serif tips into blades.
-    q.y += (1 - E.y) * (7.5 + abs(q.x) * 0.85);
-    q.y /= 1 + 0.18 * smoothstep(5, 8, abs(q.x));
+    q.y += (1 - E.y) * 7.5;
     float3 far = abs(q) - float3(9.4, 2.4, 1.1);
     float box = length(max(far, 0));
     if (box > 0.6) return box - 0.2;
@@ -223,8 +209,7 @@ float2 march(float3 ro, float3 rd, float far, int steps) {
 
 float3 haze(float3 c, float3 rd, float t) {
     float m = saturate(dot(rd, MOON));
-    float3 f = float3(0.009, 0.019, 0.041) + float3(0.085, 0.125, 0.165) * pow(m, 7);
-    f *= gloom();
+    float3 f = float3(0.050, 0.0065, 0.0085) + float3(0.21, 0.028, 0.018) * pow(m, 7);
     return lerp(f, c, exp(-t * 0.0145));
 }
 
@@ -270,7 +255,7 @@ float3 shade_wet(float3 p, float3 rd, float id, float3 n, bool full) {
         ndv = saturate(-dot(n, rd)); fres = pow(1 - ndv, 5);
     }
     float3 r = reflect(rd, n);
-    float3 env = full ? studio(r) : sky(r, 2, false);
+    float3 env = full ? studio(r) : sky(r, 2);
     float wrap = saturate(0.5 + 0.5 * dot(n, normalize(float3(-0.4, 0.8, -0.5))));
     float3 body = float3(0.30, 0.003, 0.007) * (0.10 + 0.90 * wrap * wrap) + float3(0.40, 0.02, 0.012) * pow(1 - ndv, 2) * 0.4;
     float3 c = body * (id > 3.5 ? 0.55 : 0.7) + env * (0.13 + 0.85 * fres);
@@ -301,23 +286,14 @@ float3 shade_stone(float3 p, float3 rd, float id, float t, float3 n) {
     float3 flat_n = n;
     n = normalize(n - rough(p, t) * 0.22);
     float rim = pow(1 - saturate(-dot(flat_n, rd)), 3) * saturate(0.4 + dot(flat_n, MOON));
-    float3 c = float3(0.030, 0.020, 0.024) * (0.25 + 0.75 * n.y * 0.5 + 0.375);
-    c += float3(0.28, 0.56, 0.92) * (saturate(dot(n, MOON)) * 0.16 + rim * 0.5);
+    float3 c = float3(0.125, 0.062, 0.064) * (0.625 + 0.375 * n.y - 0.25 * n.z);
+    c += float3(0.75, 0.13, 0.08) * (saturate(dot(n, MOON)) * 0.16 + rim * 0.5);
     c += E.z * float3(0.75, 0.42, 0.55) * saturate(n.y * 0.6 + 0.4 - n.z * 0.3) * 0.6;
     float3 h = normalize(MOON - rd);
-    c += float3(0.44, 0.72, 1.0) * pow(saturate(dot(n, h)), 40) * 0.6;
+    c += float3(1.0, 0.25, 0.15) * pow(saturate(dot(n, h)), 40) * 0.6;
     float wave = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(p.z * 0.22 + p.y * 0.35 - TIME * 3.0), 3) + E.w * 0.5;
     float v = veins(p) * smoothstep(17, 1, p.y) * (id > 1.5 ? 1.7 : 1.0);
-    c += float3(1.6, 0.25, 0.032) * v * wave * (id > 1.5 ? 0.65 : 0.12);
-    // Gilded concentric inlay and a band of diamond seals on the gates.
-    if (id > 1.5) {
-        float2 q = p.xy - float2(0, 1.5);
-        float band = length(q) - 6.46;
-        float arc = frac(atan2(q.y,q.x) * 7.63944 + 0.5) - 0.5;
-        float seal = abs(abs(arc) + abs(band) - 0.23);
-        float lineDist = min(seal, abs(abs(band) - 0.37));
-        c += float3(3, 0.87, 0.14) * smoothstep(0.042, 0, lineDist) * (0.28 + E.w);
-    }
+    c += float3(3.0, 0.20, 0.05) * v * wave;
     // The burning orb and the shock ring light the stones around them.
     float3 to = ARENA - p; float dd = dot(to, to);
     c += float3(1, 0.13, 0.05) * saturate(dot(n, normalize(to))) * (D.w * D.w * 26 + F.w * 40) / (12 + dd);
@@ -350,33 +326,26 @@ float3 sea_normal(float2 p, float t) {
     return normalize(float3(-g.x, 1, -g.y));
 }
 
-// The sea at distance `sea` along the ray, with the world mirrored in it.
-float3 water(float3 ro, float3 rd, float sea) {
+float3 trace(float3 ro, float3 rd, out float dist) {
+    float sea = rd.y < -0.0005 ? -ro.y / rd.y : FAR;
+    float2 h = march(ro, rd, min(sea, FAR), 130);
+    dist = h.x;
+    if (h.y > 0.5) return haze(shade(ro + rd * h.x, rd, h.y, h.x, true), rd, h.x);
+    if (sea >= FAR) return sky(rd, 4);
     float3 p = ro + rd * sea;
     float3 n = sea_normal(p.xz, sea);
     float3 r = reflect(rd, n); r.y = abs(r.y) + 0.004; r = normalize(r);
     float2 q = march(p + float3(0, 0.02, 0), r, 60, 48);
     float3 c;
     if (q.y > 0.5) { float3 hp = p + r * q.x; c = haze(shade(hp, r, q.y, sea + q.x, false), r, q.x); }
-    else c = sky(r, 2, true);
+    else c = sky(r, 2);
     float f = 0.06 + 0.94 * pow(1 - saturate(dot(n, -rd)), 5);
-    c = c * (0.16 + 0.84 * f) + float3(0.008, 0.012, 0.023);
+    c = c * (0.16 + 0.84 * f) + float3(0.045, 0.0008, 0.002);
     float o = length(p.xz - ARENA.xz) - E.x;
     if (E.x > 0) c += float3(4.5, 0.5, 0.12) * exp(-o * o * 0.35) * exp(-E.x * 0.035);
     float under = length(p.xz - ARENA.xz);
     c += float3(1.6, 0.10, 0.02) * (D.w * D.w * 2 + F.w * 3) / (1 + under * under * 0.05) * 0.35;
     return haze(c, rd, sea);
-}
-
-float3 trace(float3 ro, float3 rd, out float dist) {
-    float sea = rd.y < -0.0005 ? -ro.y / rd.y : FAR;
-    float2 h = march(ro, rd, min(sea, FAR), 130);
-    dist = h.x;
-    float3 c;
-    if (h.y > 0.5) c = haze(shade(ro + rd * h.x, rd, h.y, h.x, true), rd, h.x);
-    else if (sea >= FAR) c = sky(rd, 4, true);
-    else c = water(ro, rd, sea);
-    return c;
 }
 
 // ---- things that fly
@@ -426,32 +395,15 @@ float4 scene_ps(float4 at : SV_Position) : SV_Target {
     float2 u = (at.xy - 0.5 * res) / res.y; u.y = -u.y;
     u = rot(u, C.w);
     float3 ro = B.xyz, w = normalize(C.xyz - ro), x = normalize(cross(float3(0, 1, 0), w)), y = cross(w, x);
-    // Keep the composition inside the cinema bars on narrower screens.
-    u *= max(1, 2.39 * A.y / A.x);
     float3 rd = normalize(x * u.x + y * u.y + w * B.w);
     float dist;
     float3 c = trace(ro, rd, dist);
-    // Macro prologue: a single falling drop and its impact wave reveal the sea.
-    if (TIME < 2.4) {
-        float2 q = u - float2(0, G.w);
-        q.y *= 0.73;
-        float radius = 0.077 - 0.018 * smoothstep(0, 0.09, q.y);
-        float2 v = q / radius;
-        float3 n = float3(v, -sqrt(saturate(1 - dot(v,v))));
-        float3 drop = float3(0.19,0.001,0.005) * (1 - n.y) + studio(reflect(float3(0,0,1),n)) * (0.08 + pow(1 + n.z, 3));
-        float age = max(0, TIME - 1.0);
-        float r = length((u + float2(0,0.23)) * float2(1, 2.5));
-        float wave = r - age * 1.95;
-        float3 dark = c * 0.035 + float3(1,0.085,0.014) * exp(-abs(wave)*45) * smoothstep(0,0.08,age) * exp(-age*2);
-        dark = lerp(dark, drop, smoothstep(1.02,0.96,length(v)) * smoothstep(1.04,0.99,TIME));
-        c = lerp(dark, c, smoothstep(0.12, -0.35, wave) * smoothstep(0,0.4,age));
-    }
     c = spray(c, ro, rd, dist);
     // Light that the glowing core and the burst leave in the air.
     float3 oc = ARENA - ro; float k = max(dot(oc, rd), 0);
     float near = length(oc - rd * k);
     if (k > 0 && dist > k - 4) c += float3(1.5, 0.13, 0.035) * (D.w * D.w * 1.6 * (0.8 + 0.4 * E.w)) / (1 + near * near * 0.5);
-    c += float3(1.5, 0.2, 0.06) * F.w * 0.21 / (1 + near * near * 0.02);
+    c += float3(1.5, 0.2, 0.06) * F.w * 0.38 / (1 + near * near * 0.02);
     c += embers(ro, rd, dist);
     return float4(min(max(c, 0), 40), 1);  // max also turns an invalid number into 0
 }
@@ -495,24 +447,12 @@ float3 scene_at(float2 uv) { return src.SampleLevel(smp, clamp(uv * A.w, 0, A.w 
 float caption(float2 uv, float row, float mid, float size) {
     float2 q = float2((uv.x - 0.5) * A.x / A.y, uv.y - mid) / size;
     if (abs(q.x) > 8 || abs(q.y) > 0.5) return 0;
-    return caps_tex.SampleLevel(smp, float2(q.x / 16 + 0.5, (row + q.y + 0.5) / 7), 0);
-}
-
-// Where a point of the world is on the screen, from (0, 0) to (1, 1). Undoes the steps of scene_ps.
-float2 on_screen(float3 p) {
-    float3 w = normalize(C.xyz - B.xyz), x = normalize(cross(float3(0, 1, 0), w)), y = cross(w, x), d = p - B.xyz;
-    float2 u = float2(dot(d, x), dot(d, y)) * B.w / max(dot(d, w), 0.1) / max(1, 2.39 * A.y / A.x);
-    u = rot(u, -C.w);
-    return 0.5 + float2(u.x * A.y / A.x, -u.y);
+    return caps_tex.SampleLevel(smp, float2(q.x / 16 + 0.5, (row + q.y + 0.5) / 5), 0);
 }
 
 float4 final_ps(float4 at : SV_Position) : SV_Target {
     float2 uv = at.xy / A.xy, m = uv - 0.5;
-    float split = 0.00065 + 0.012 * D.x;
-    float2 away = uv - on_screen(ARENA);            // the burst's own place, not the screen's middle
-    float r = length(away * float2(A.x / A.y, 1));
-    float shock = exp(-abs(r - 1.55 * G.x) * 32) * smoothstep(0,0.09,G.x) * (1-G.y);
-    uv -= away / (r + 0.15) * shock * 0.016;
+    float split = 0.0012 + 0.012 * D.x;
     float3 c = float3(scene_at(uv - m * split).r, scene_at(uv).g, scene_at(uv + m * split).b);
     // Smooth stair-steps: blend along edges where brightness jumps.
     float2 px = 1 / (A.xy * A.w);
@@ -522,25 +462,16 @@ float4 final_ps(float4 at : SV_Position) : SV_Target {
     c = lerp(c, (a + b + d + e + 2 * c) / 6, jump * 0.8);
     float3 g = glow.SampleLevel(smp, uv, 0).rgb;
     c = c + g * 0.115;
-    c += (D.x * exp(-r * 3) + shock * 0.35) * float3(1.8, 0.37, 0.09);
-    c *= 1.15 * (1 - 0.75 * smoothstep(0.35, 1.05, length(m * float2(1.15, 1.0)) * 1.25));
+    c += D.x * float3(1.5, 0.42, 0.20);
+    c *= 1.35 * (1 - 0.45 * smoothstep(0.35, 1.05, length(m * float2(1.15, 1.0)) * 1.25));
     c = film(c);
     c = pow(c, 1 / 2.2);
-    c = lerp(c, c * c * (3 - 2 * c), 0.35);
+    c = lerp(c, c * c * (3 - 2 * c), 0.20);
     float3 ink = float3(1.0, 0.88, 0.84);
-    float fit = min(1, A.x / (2.39 * A.y));
-    float creditY = 0.5 + 0.28 * fit;
-    c *= 1 - 0.78 * (F.x + F.y) * exp(-abs(uv.y - creditY) * 8 / fit);
-    c = lerp(c, ink, caption(uv, 0, creditY, 0.10 * fit) * F.x);
-    c = lerp(c, ink, caption(uv, 1, creditY, 0.10 * fit) * F.y);
-    float menu = 0.5 + 0.325 * fit;
-    c *= 1 - 0.7 * F.z * exp(-abs(m.y / fit - 0.325) * 10);
-    float row = G.z > 0 ? 4 : 2 + G.y;
-    c = lerp(c, ink, caption(uv, row, menu, 0.065 * fit) * F.z);
-    float2 jewel = abs(float2(m.x * A.x / A.y, uv.y - menu + 0.065 * fit)) / fit;
-    float gold = max(smoothstep(0.002,0,abs(jewel.x + jewel.y - 0.013)), smoothstep(0.0016,0,jewel.y) * smoothstep(0.43,0.02,jewel.x) * step(0.024,jewel.x));
-    c = lerp(c, float3(1,0.67,0.29), gold * F.z);
-    c = lerp(c, ink, caption(uv, 5 + G.y, 0.5 + 0.42 * fit, 0.052 * fit) * H.x);
+    c = lerp(c, ink, caption(uv, 0, 0.5, 0.10) * F.x);
+    c = lerp(c, ink, caption(uv, 1, 0.5, 0.10) * F.y);
+    c = lerp(c, ink, caption(uv, 2, 0.83, 0.066) * F.z);
+    c = lerp(c, ink, caption(uv, 3 + G.y, 0.92, 0.050) * G.z);
     c += (h2(at.xy + frac(TIME) * 911) - 0.5) * 0.035;
     c *= D.y;
     // Cinema bars on screens that are not already this wide.

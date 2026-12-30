@@ -1,13 +1,12 @@
-# Blood Intro: Eclipse Edition — build a 3D game opening
+# Blood Intro: learn to build a 3D game opening
 
 This is a 25-second game opening with music, written in [Blood](https://github.com/anomalyco/blood)
 and one shader. There are no 3D models, pictures or sound files in it: code works everything out
 while it plays, at up to full resolution on your graphics card.
 
-![Eclipse Edition: engraved gates, the burning core, the burst and the title screen](docs/eclipse.jpg)
+![The title screen: large dripping letters in front of a red moon](docs/title.jpg)
 
-A falling drop reveals an eclipsed moon. Fly through the gates and watch the core burst into the title.
-This is a standalone cinematic, not a playable game.
+![Four moments: the sea, the stone gates, the beating core, and the burst](docs/film.jpg)
 
 This page is a tutorial. You will run the film, draw your first 3D ball with a shader, learn how the
 film works, and then change it: your own title, your own timing, your own 3D object, your own tune.
@@ -50,19 +49,14 @@ blood build blood_intro.main --release -o blood-intro.exe
 .\blood-intro.exe
 ```
 
-The first start can take 10 seconds or more, because your graphics driver has to translate the shader.
+The first start can take about 10 seconds, because your graphics driver has to translate the shader.
 After that it is quick.
 
 | Key | Does |
 |---|---|
-| `Enter` or `R` | Play again from the start |
-| `L` | Reduce the flashes, or bring them back (reduced is not flash-free). Your choice is remembered |
-| `C` | Show or hide credits on the title screen |
+| `Enter` | Play again from the start |
 | `F` | Full screen or window |
 | `Esc` | Quit |
-
-To choose before the film starts, set `$env:INTRO_DIM` to `"1"` (reduced) or `"0"` (full) in PowerShell.
-It wins over the remembered choice until you run `Remove-Item Env:INTRO_DIM`.
 
 To install it with Start menu and desktop shortcuts, run
 `powershell -ExecutionPolicy Bypass -File scripts\install.ps1`. Add `-Uninstall` to remove it.
@@ -144,7 +138,7 @@ Remove-Item Env:INTRO_HLSL
 
 ### Everything is a function of time
 
-The camera and animation do not need the previous frame. Each function in `film.blood` takes the time
+The film remembers nothing from one frame to the next. Each function in `film.blood` takes the time
 `t` in seconds and answers with a number. This one says how strongly the core glows:
 
 ```blood
@@ -234,7 +228,7 @@ $env:INTRO_SHOT = "30,250"
 Remove-Item Env:INTRO_SHOT
 ```
 
-![VENOM with a swaying stone ring behind the title](docs/ring.jpg)
+![The title changed to VENOM, with a stone ring behind it](docs/ring.jpg)
 
 ### Your own title
 
@@ -248,11 +242,10 @@ letters:
 A wider word needs a smaller size. If its ends are cut off, make the size smaller. Capitals work best,
 because the picture has little room below the line.
 
-In `CAPTIONS` at the top of the same file, change the first string. Keep all seven entries:
-the others are the controls, the credits and the two flash messages. A long line gets cut off at its ends.
+The captions are in `CAPTIONS`, at the top of the same file:
 
 ```blood
-const CAPTIONS: [str; 7] = ["YOUR NAME PRESENTS", "A WORLD DRAWN IN BLOOD", "ENTER  REPLAY    L  DIM    C  CREDITS    ESC  EXIT", "ENTER  REPLAY    L  FULL    C  CREDITS    ESC  EXIT", "ECLIPSE   /   DISTORX   /   C  BACK", "BRIGHT FLASHES AHEAD    L  REDUCE THEM", "FLASHES REDUCED    L  TURN OFF"]
+const CAPTIONS: [str; 3] = ["YOUR NAME PRESENTS", "A WORLD DRAWN IN BLOOD", "PRESS ENTER"]
 ```
 
 Build again to see it:

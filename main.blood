@@ -13,6 +13,7 @@ extern service Host {
     fn frame(p: [f32], show: u32) -> i32 = "intro_frame"
     fn gpu_us() -> u32 = "intro_gpu_us"
     fn save(path: [u8]) -> i32 = "intro_save"
+    fn save_sound(path: [u8], pcm: [f32]) -> i32 = "intro_save_sound"
     fn sound(pcm: [f32], loop_at: u32) -> i32 = "intro_sound"
     fn play() = "intro_play"
     fn close() = "intro_close"
@@ -21,9 +22,8 @@ extern service Host {
 const KEY_QUIT: u32 = 1u32
 const KEY_AGAIN: u32 = 2u32
 /// Rows of the caption sheet, in the order `final_ps` counts them.
-const CAPTIONS: [str; 7] = ["DISTORX PRESENTS", "A WORLD DRAWN IN BLOOD", "ENTER  REPLAY    L  DIM    C  CREDITS    ESC  EXIT", "ENTER  REPLAY    L  FULL    C  CREDITS    ESC  EXIT", "ECLIPSE   /   DISTORX   /   C  BACK", "BRIGHT FLASHES AHEAD    L  REDUCE THEM", "FLASHES REDUCED    L  TURN OFF"]
+const CAPTIONS: [str; 5] = ["DISTORX PRESENTS", "A WORLD DRAWN IN BLOOD", "PRESS ENTER", "FULL FLASHES", "FEWER FLASHES"]
 const KEY_DIM: u32 = 4u32
-const KEY_CREDITS: u32 = 8u32
 
 /// Draws the title and the captions and hands them to the shader.
 fn write_letters() -> bool needs { Host } {
@@ -34,14 +34,13 @@ fn write_letters() -> bool needs { Host } {
     let map = blood_intro.letters.distances(ink.view_of(), w, h)
     if Host.texture(0u32, w.to_u32(), h.to_u32(), map.view_of()) != 0 { return false }
     // Rows of 2048 by 128 pixels, one under the other.
-    let sheet = Vec.filled<f32>(2048 * 896, 0.0)
-    for k in 0..7u64 {
-        let gap = if k < 2 { 22u32 } else { 5u32 }
+    let sheet = Vec.filled<f32>(2048 * 640, 0.0)
+    for k in 0..5u64 {
         let line = Vec.filled<u8>(2048 * 128, 0u8)
-        let _ = Host.text(std.bytes.of_str(CAPTIONS[k]).view_of(), std.bytes.of_str("Georgia").view_of(), 62u32, gap, 84u32, 2048u32, 128u32, mut line)
+        let _ = Host.text(std.bytes.of_str(CAPTIONS[k]).view_of(), std.bytes.of_str("Georgia").view_of(), 62u32, 22u32, 84u32, 2048u32, 128u32, mut line)
         for i in 0..(2048 * 128) { sheet[k * 2048 * 128 + i] = line[i].to_f32() / 255.0 }
     }
-    Host.texture(1u32, 2048u32, 896u32, sheet.view_of()) == 0
+    Host.texture(1u32, 2048u32, 640u32, sheet.view_of()) == 0
 }
 
 /// A better scale for the 3D scene, given how long the graphics card took: high quality when there
@@ -91,14 +90,12 @@ fn play(start_dim: bool) -> u8 needs { Host, std.sys.Stdio, std.sys.Env, std.sys
     let low: f32 = 1.0
     let first = start
     let dim = start_dim
-    let credits = false
     // When L was last pressed, in film time, so that the answer shows for a moment.
     let asked: f32 = -9.0
     loop {
         let keys = Host.poll()
         if keys & KEY_QUIT != 0u32 { break }
         if keys & KEY_AGAIN != 0u32 {
-            credits = false
             asked = -9.0
             start = std.perf.now_ns()
             Host.play()
@@ -110,10 +107,8 @@ fn play(start_dim: bool) -> u8 needs { Host, std.sys.Stdio, std.sys.Env, std.sys
             asked = t
             try { save_dim(settings_path(), dim)? } catch { e => std.sys.Stdio.eprintln("The choice of fewer flashes could not be saved: $e") }
         }
-        if keys & KEY_CREDITS != 0u32 && t >= blood_intro.film.REST { credits = !credits }
-        if t < blood_intro.film.REST { p[28] = std.f32.max(p[28], 1.0 - blood_intro.film.smooth(1.5, 2.2, t - asked)) }
+        p[26] = 1.0 - blood_intro.film.smooth(1.2, 1.8, t - asked)
         if dim { p = blood_intro.film.soften(p) }
-        if credits { p[26] = 1.0 }
         if Host.frame(p, 1u32) != 0 { return 3u8 }
         scale = next_scale(scale, Host.gpu_us())
         low = std.f32.min(low, scale)
@@ -138,10 +133,25 @@ fn shots(list: str, dim: bool) -> u8 needs { Host, std.sys.Stdio } {
     0u8
 }
 
+/// Draws `secs` seconds of film at 60 frames a second, however long that takes, and writes the
+/// pictures to standard output as BMP files, one after the other. The music goes to `music.f32`.
+fn record(secs: u64) -> u8 needs { Host, std.tasks.Tasks } {
+    let pcm = blood_intro.score.render()
+    if Host.save_sound(std.bytes.of_str("music.f32").view_of(), pcm.view_of()) != 0 { return 4u8 }
+    for n in 0..(secs * 60) {
+        let _ = Host.poll()
+        let p = blood_intro.film.params(n.to_f32() / 60.0, Host.width().to_f32(), Host.height().to_f32(), 1.0)
+        if Host.frame(p, 0u32) != 0 { return 3u8 }
+        if Host.save(std.bytes.of_str("-").view_of()) != 0 { return 4u8 }
+    }
+    0u8
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, Host, std.tasks.PoolTasks } {
         let list = std.sys.Env.var("INTRO_SHOT") ?? ""
-        let still = list != ""
+        let secs = (std.sys.Env.var("INTRO_RECORD") ?? "").parse_u64() ?? 0u64
+        let still = list != "" || secs > 0
         let w = if still { (std.sys.Env.var("INTRO_W") ?? "1720").parse_u64() ?? 1720u64 } else { 1720u64 }
         let t0 = std.perf.now_ns()
         let rc = Host.open(w.to_u32(), (w * 720 / 1720).to_u32(), if still { 0u32 } else { 1u32 })
@@ -154,6 +164,7 @@ pub fn main() -> u8 {
         let t1 = std.perf.now_ns()
         if !write_letters() { return 2u8 }
         let t2 = std.perf.now_ns()
+        if secs > 0 { return record(secs) }
         if still {
             std.sys.Stdio.eprintln("open ${(t1 - t0) / 1000000} ms, letters ${(t2 - t1) / 1000000} ms")
             return shots(list, (std.sys.Env.var("INTRO_DIM") ?? "") == "1")

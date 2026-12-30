@@ -24,7 +24,7 @@ foreach ($f in $links) {
     $s = $shell.CreateShortcut($f)
     $s.TargetPath = $exe
     $s.WorkingDirectory = $dir
-    $s.Description = 'Blood Intro: Eclipse Edition'
+    $s.Description = 'Blood: a 3D game opening'
     $s.Save()
 }
 "Installed: $exe"

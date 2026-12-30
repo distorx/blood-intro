@@ -60,18 +60,6 @@ fn thump(a: f32) -> f32 {
     std.f32.sin(turn * TAU) * std.f32.exp(-a * 7.0) * std.f32.min(a * 400.0, 1.0)
 }
 
-/// A drop falling into still water: a tick, then two bubbles whose notes rise as they close.
-fn plop(a: f32) -> f32 {
-    if a < 0.0 || a > 1.2 { return 0.0 }
-    let tick = noise(a.to_f64(), 5200.0, 21) * std.f32.exp(-a * 55.0) * 0.5
-    tick + bubble(a - 0.035, 420.0) + 0.55 * bubble(a - 0.17, 640.0)
-}
-
-fn bubble(a: f32, hz: f32) -> f32 {
-    if a < 0.0 { return 0.0 }
-    std.f32.sin((hz * a + hz * 2.6 * a * a) * TAU) * std.f32.exp(-a * 15.0) * std.f32.min(a * 250.0, 1.0)
-}
-
 /// Eight slow notes over the title, in D minor. All fit the 12-second loop.
 const MELODY: [f32; 8] = [293.6667, 349.25, 440.0, 392.0, 349.25, 329.6667, 293.6667, 220.0]
 
@@ -94,12 +82,6 @@ fn dry(t: f64) -> (f32, f32) {
     l += heart
     r += heart
     if s < burst {
-        // The drop, and the wave that runs outward from it.
-        let fell = s - blood_intro.film.DROP
-        let splash = plop(fell) * 0.34
-        let wave = ramp(0.0, 0.35, fell) * ramp(1.9, 0.5, fell) * 0.085
-        l += splash + noise(t, 900.0, 22) * wave
-        r += splash + noise(t, 900.0, 23) * wave
         // Horns that climb from shot to shot.
         let one = ramp(1.5, 4.5, s) * ramp(6.2, 5.0, s)
         let two = ramp(5.4, 7.0, s) * hush

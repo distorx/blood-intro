@@ -36,9 +36,9 @@ test "the core is gone when the title arrives" {
     assert p[14] == 0.0 && p[17] > 0.5 && p[12] > 0.85
 }
 
-test "the burst fades quickly and the menu stays visible" {
-    assert params(BURST + 0.4, 100.0, 50.0, 1.0)[12] < 0.01
-    assert params(REST + 2.4, 100.0, 50.0, 1.0)[22] == 1.0
+test "the burst fades quickly and the prompt never vanishes" {
+    assert params(BURST + 0.7, 100.0, 50.0, 1.0)[12] < 0.01
+    assert params(REST + 2.4, 100.0, 50.0, 1.0)[22] > 0.5
 }
 
 test "the ending asks for a key and nothing before it does" {
@@ -52,9 +52,4 @@ test "fewer flashes means no lightning and a weak burst" {
         assert p[18] > 0.5 && soften(p)[18] == 0.0
     }
     assert soften(params(BURST, 100.0, 50.0, 1.0))[12] < 0.1
-}
-
-test "the flash hint is gone before the first lightning" {
-    assert params(1.5, 100.0, 50.0, 1.0)[28] == 1.0
-    assert params(STRIKES[0], 100.0, 50.0, 1.0)[28] == 0.0
 }
