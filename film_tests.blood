@@ -53,3 +53,9 @@ test "fewer flashes means no lightning and a weak burst" {
     }
     assert soften(params(BURST, 100.0, 50.0, 1.0))[12] < 0.1
 }
+
+test "the streams reach the core before the hush and are gone at the burst" {
+    assert rise(CORE) == 0.0
+    assert rise(HUSH) > 0.99
+    assert rise(BURST) == 0.0
+}
