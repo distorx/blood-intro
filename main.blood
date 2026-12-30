@@ -1,0 +1,116 @@
+/// Blood: a 3D game opening. Blood runs the film, the camera, the letters and the music;
+/// a shader on the graphics card draws every pixel (`win/scene.hlsl`, started by `win/host.c`).
+namespace blood_intro
+
+/// The Windows side, in `win/host.c`.
+extern service Host {
+    fn open(w: u32, h: u32, show: u32) -> i32 = "intro_open"
+    fn text(s: [u8], face: [u8], px: u32, gap: u32, base: u32, w: u32, h: u32, mut out: [u8]) -> u32 = "intro_text"
+    fn texture(slot: u32, w: u32, h: u32, px: [f32]) -> i32 = "intro_texture"
+    fn poll() -> u32 = "intro_poll"
+    fn width() -> u32 = "intro_width"
+    fn height() -> u32 = "intro_height"
+    fn frame(p: [f32], show: u32) -> i32 = "intro_frame"
+    fn gpu_us() -> u32 = "intro_gpu_us"
+    fn save(path: [u8]) -> i32 = "intro_save"
+    fn sound(pcm: [f32], loop_at: u32) -> i32 = "intro_sound"
+    fn play() = "intro_play"
+    fn close() = "intro_close"
+}
+
+const KEY_QUIT: u32 = 1u32
+const KEY_AGAIN: u32 = 2u32
+const CAPTIONS: [str; 3] = ["DISTORX PRESENTS", "A WORLD DRAWN IN BLOOD", "PRESS ENTER"]
+
+/// Draws the title and the captions and hands them to the shader.
+fn write_letters() -> bool needs { Host } {
+    let w = blood_intro.letters.W
+    let h = blood_intro.letters.H
+    let ink = Vec.filled<u8>(w * h, 0u8)
+    let _ = Host.text(std.bytes.of_str("BLOOD").view_of(), std.bytes.of_str("Georgia").view_of(), 345u32, 6u32, 300u32, w.to_u32(), h.to_u32(), mut ink)
+    let map = blood_intro.letters.distances(ink.view_of(), w, h)
+    if Host.texture(0u32, w.to_u32(), h.to_u32(), map.view_of()) != 0 { return false }
+    // Three lines of 2048 by 128 pixels, one under the other.
+    let sheet = Vec.filled<f32>(2048 * 384, 0.0)
+    for k in 0..3u64 {
+        let line = Vec.filled<u8>(2048 * 128, 0u8)
+        let _ = Host.text(std.bytes.of_str(CAPTIONS[k]).view_of(), std.bytes.of_str("Georgia").view_of(), 62u32, 22u32, 84u32, 2048u32, 128u32, mut line)
+        for i in 0..(2048 * 128) { sheet[k * 2048 * 128 + i] = line[i].to_f32() / 255.0 }
+    }
+    Host.texture(1u32, 2048u32, 384u32, sheet.view_of()) == 0
+}
+
+/// A better scale for the 3D scene, given how long the graphics card took: high quality when there
+/// is time to spare, fewer pixels when a frame would come too late for a 60 Hz screen.
+pub fn next_scale(scale: f32, gpu_us: u32) -> f32 {
+    let k = if gpu_us > 13500u32 { 0.97 } else if gpu_us < 11500u32 { 1.01 } else { 1.0 }
+    std.f32.clamp(scale * k, 0.45, 1.0)
+}
+
+/// Plays the film until Esc. Enter starts it again.
+fn play() -> u8 needs { Host, std.sys.Stdio } {
+    let start = std.perf.now_ns()
+    Host.play()
+    let scale: f32 = 0.85
+    let n: u64 = 0
+    let low: f32 = 1.0
+    let first = start
+    loop {
+        let keys = Host.poll()
+        if keys & KEY_QUIT != 0u32 { break }
+        if keys & KEY_AGAIN != 0u32 {
+            start = std.perf.now_ns()
+            Host.play()
+        }
+        let t = ((std.perf.now_ns() - start).to_f64() / 1000000000.0).to_f32()
+        let p = blood_intro.film.params(t, Host.width().to_f32(), Host.height().to_f32(), scale)
+        if Host.frame(p, 1u32) != 0 { return 3u8 }
+        scale = next_scale(scale, Host.gpu_us())
+        low = std.f32.min(low, scale)
+        n += 1
+    }
+    let secs = (std.perf.now_ns() - first).to_f64() / 1000000000.0
+    std.sys.Stdio.eprintln("${n} frames in ${secs} s, lowest scale ${low}, last ${scale}")
+    0u8
+}
+
+/// Saves still pictures instead of playing: `INTRO_SHOT` holds times in tenths of a second, such as `35,120`.
+fn shots(list: str) -> u8 needs { Host, std.sys.Stdio } {
+    for part in list.split(",") {
+        let tenths = part.parse_u64() ?? 0u64
+        let p = blood_intro.film.params(tenths.to_f32() / 10.0, Host.width().to_f32(), Host.height().to_f32(), 1.0)
+        // Many times over, because the card only reaches its full speed after a while.
+        for _i in 0..60u64 { let _ = Host.frame(p, 0u32) }
+        std.sys.Stdio.eprintln("shot ${tenths}: gpu ${Host.gpu_us()} us")
+        if Host.save(std.bytes.of_str("shot${tenths}.bmp").view_of()) != 0 { return 4u8 }
+    }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Host, std.tasks.PoolTasks } {
+        let list = std.sys.Env.var("INTRO_SHOT") ?? ""
+        let still = list != ""
+        let w = if still { (std.sys.Env.var("INTRO_W") ?? "1720").parse_u64() ?? 1720u64 } else { 1720u64 }
+        let t0 = std.perf.now_ns()
+        let rc = Host.open(w.to_u32(), (w * 720 / 1720).to_u32(), if still { 0u32 } else { 1u32 })
+        if rc != 0 {
+            std.sys.Stdio.eprintln("The intro could not start (step ${rc}).")
+            return 2u8
+        }
+        defer Host.close()
+        let t1 = std.perf.now_ns()
+        if !write_letters() { return 2u8 }
+        let t2 = std.perf.now_ns()
+        if still {
+            std.sys.Stdio.eprintln("open ${(t1 - t0) / 1000000} ms, letters ${(t2 - t1) / 1000000} ms")
+            return shots(list)
+        }
+        let pcm = blood_intro.score.render()
+        let t3 = std.perf.now_ns()
+        std.sys.Stdio.eprintln("open ${(t1 - t0) / 1000000} ms, letters ${(t2 - t1) / 1000000} ms, music ${(t3 - t2) / 1000000} ms")
+        // Without a sound device the film plays silently.
+        let _ = Host.sound(pcm.view_of(), blood_intro.score.loop_at().to_u32())
+        play()
+    }
+}

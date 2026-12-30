@@ -1,0 +1,172 @@
+/// The film itself: where the camera is and what happens at every moment, as plain functions of time.
+/// The shader and the music both follow these numbers, so picture and sound cannot drift apart.
+namespace blood_intro.film
+
+/// Shot 2 starts: the flight through the stones.
+pub const FLIGHT: f32 = 5.5
+/// Shot 3 starts: the core over the sea.
+pub const CORE: f32 = 11.5
+/// Everything falls silent, just before the burst.
+pub const HUSH: f32 = 16.0
+pub const BURST: f32 = 16.7
+/// The title has settled and the film waits for a key.
+pub const REST: f32 = 24.0
+/// Lightning strikes at these times.
+pub const STRIKES: [f32; 4] = [3.6, 7.3, 9.9, 13.4]
+/// How many numbers the shader gets.
+pub const PARAMS: u64 = 48u64
+
+@derive(Copy)
+pub struct V3 { x: f32, y: f32, z: f32 }
+
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+
+@derive(Copy)
+pub struct Cam { eye: V3, at: V3, zoom: f32, roll: f32 }
+
+pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let k = std.f32.clamp((x - a) / (b - a), 0.0, 1.0)
+    k * k * (3.0 - 2.0 * k)
+}
+
+pub fn lerp(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
+
+pub fn mix(a: V3, b: V3, k: f32) -> V3 { v3(lerp(a.x, b.x, k), lerp(a.y, b.y, k), lerp(a.z, b.z, k)) }
+
+/// Seconds since the last heartbeat. The heart quickens over the core and is slow and steady at the end.
+pub fn beat_age(t: f32) -> f32 {
+    if t < 1.0 { return 9.0 }
+    if t < CORE { return std.f32.rem_euclid(t - 1.0, 1.75) }
+    if t < HUSH {
+        let k = t - CORE
+        let rate = 0.8 + 0.44 * k
+        return std.f32.fract(0.8 * k + 0.22 * k * k) / rate
+    }
+    if t < BURST { return 9.0 }
+    std.f32.rem_euclid(t - BURST, 1.5)
+}
+
+/// The heartbeat as a swelling from 0 to 1.
+pub fn beat(t: f32) -> f32 {
+    let a = beat_age(t)
+    std.f32.min(a * 30.0, 1.0) * std.f32.exp(-a * 5.0)
+}
+
+pub fn lightning(t: f32) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..4u64 {
+        let a = t - STRIKES[i]
+        if a < 0.0 || a > 1.2 { continue }
+        let flicker = 0.6 + 0.4 * std.f32.sin(a * 70.0)
+        sum += std.f32.exp(-a * 5.0) * flicker
+    }
+    sum
+}
+
+/// How strongly the core glows.
+pub fn charge(t: f32) -> f32 {
+    if t < CORE || t >= BURST { return 0.0 }
+    0.25 + 0.75 * smooth(CORE, HUSH, t) + 0.5 * smooth(HUSH, BURST, t)
+}
+
+/// The core's radius: it swells, then falls in on itself before the burst.
+pub fn radius(t: f32) -> f32 {
+    if t < 9.0 || t >= BURST { return 0.0 }
+    let grown = 2.0 + 0.7 * smooth(CORE, HUSH, t)
+    grown * (1.0 - 0.72 * smooth(HUSH - 0.1, BURST, t))
+}
+
+pub fn camera(t: f32) -> Cam {
+    let cam = if t < FLIGHT {
+        // Low over the sea toward the moon.
+        let k = t / FLIGHT
+        Cam { eye: v3(-5.0 + 3.0 * k, 0.75 + 1.6 * k * k, -168.0 + 40.0 * k), at: v3(0.0, 9.0 + 4.0 * k, -60.0), zoom: 1.25, roll: 0.03 - 0.05 * k }
+    } else if t < CORE {
+        // Weaving through the stone gates, faster and faster.
+        let k = (t - FLIGHT) / (CORE - FLIGHT)
+        let z = -112.0 + 94.0 * (0.75 * k + 0.25 * k * k)
+        let ahead = z + 11.0
+        Cam {
+            eye: v3(path_x(z), path_y(z), z), at: v3(path_x(ahead), path_y(ahead) + 0.6, ahead)
+            zoom: 0.92 - 0.10 * k, roll: 0.20 * std.f32.cos(z * 0.11)
+        }
+    } else if t < BURST {
+        // A slow arc around the core, closing in.
+        let k = (t - CORE) / (BURST - CORE)
+        let a = -0.95 + 0.62 * k
+        let far = 15.5 - 6.0 * smooth(0.0, 1.0, k)
+        Cam {
+            eye: v3(std.f32.sin(a) * far, 2.0 + 2.2 * k, 20.0 - std.f32.cos(a) * far)
+            at: v3(0.0, 5.7, 20.0), zoom: 1.12 + 0.2 * k, roll: -0.07 + 0.07 * k
+        }
+    } else {
+        // Close along the letters, then back to show the whole title, then a slow sway.
+        let a = t - BURST
+        let out = smooth(1.2, 6.4, a)
+        let sway = std.f32.sin((a - 6.4) * 0.26) * smooth(5.0, 9.0, a)
+        let near = v3(-8.2 + 1.7 * a, 2.6, 12.6)
+        let wide = v3(2.6 * sway, 2.0 + 0.3 * std.f32.sin(a * 0.31), 5.8)
+        Cam {
+            eye: mix(near, wide, out), at: mix(v3(-3.6 + 1.9 * a, 4.9, 20.0), v3(0.0, 4.9, 20.0), out)
+            zoom: lerp(1.05, 1.22, out), roll: lerp(-0.13, 0.0, out)
+        }
+    }
+    shaken(cam, t)
+}
+
+fn path_x(z: f32) -> f32 { 2.6 * std.f32.sin(z * 0.11) * smooth(-14.0, -30.0, z) }
+
+fn path_y(z: f32) -> f32 { 2.5 + 1.1 * std.f32.sin(z * 0.075 + 1.0) }
+
+/// A hand-held tremble, strong when lightning strikes, when the core strains, and at the burst.
+fn shaken(c: Cam, t: f32) -> Cam {
+    let a = t - BURST
+    let hard = if a >= 0.0 { 0.55 * std.f32.exp(-a * 1.7) } else { 0.07 * smooth(CORE, HUSH, t) * smooth(0.0, 1.0, t - CORE) }
+    let amp = 0.012 + hard + 0.05 * lightning(t)
+    let x = std.f32.sin(t * 31.0) + 0.6 * std.f32.sin(t * 53.0 + 1.0)
+    let y = std.f32.sin(t * 37.0 + 2.0) + 0.6 * std.f32.sin(t * 47.0)
+    Cam { eye: c.eye, at: v3(c.at.x + x * amp, c.at.y + y * amp, c.at.z), zoom: c.zoom, roll: c.roll + 0.02 * hard * x }
+}
+
+/// How bright the picture is: it fades in, and dips to black between the first shots.
+pub fn brightness(t: f32) -> f32 {
+    let cut1 = std.f32.abs(t - FLIGHT)
+    let cut2 = std.f32.abs(t - CORE)
+    smooth(0.2, 2.2, t) * smooth(0.0, 0.28, cut1) * smooth(0.0, 0.22, cut2)
+}
+
+/// A caption that fades in at `a` and out at `b`.
+fn shown(t: f32, a: f32, b: f32) -> f32 { smooth(a, a + 0.8, t) * (1.0 - smooth(b - 0.8, b, t)) }
+
+/// Everything the shader needs to draw time `t`, in the order of its constant buffer.
+pub fn params(t: f32, w: f32, h: f32, scale: f32) -> [f32; 48] {
+    let p: [f32; 48] = [0.0; 48]
+    let c = camera(t)
+    let a = t - BURST
+    p[0] = w
+    p[1] = h
+    p[2] = t
+    p[3] = scale
+    p[4] = c.eye.x
+    p[5] = c.eye.y
+    p[6] = c.eye.z
+    p[7] = c.zoom
+    p[8] = c.at.x
+    p[9] = c.at.y
+    p[10] = c.at.z
+    p[11] = c.roll
+    p[12] = if a >= 0.0 { std.f32.exp(-a * 3.6) } else { 0.0 }
+    p[13] = brightness(t)
+    p[14] = radius(t)
+    p[15] = charge(t)
+    p[16] = if a >= 0.0 && a < 7.0 { 1.0 + a * 17.0 } else { 0.0 }
+    p[17] = if a >= 0.0 { 0.55 + 0.45 * (1.0 - std.f32.exp(-a * 2.6)) } else { 0.0 }
+    p[18] = lightning(t)
+    p[19] = beat(t)
+    p[20] = shown(t, 1.4, 4.9)
+    p[21] = shown(t, 7.6, 10.6)
+    p[22] = smooth(REST, REST + 1.2, t) * (0.55 + 0.45 * std.f32.cos((t - REST - 1.2) * 2.6))
+    p[23] = if a >= 0.0 { std.f32.exp(-a * 0.85) } else { 0.0 }
+    p[24] = a
+    p
+}

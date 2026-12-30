@@ -1,0 +1,93 @@
+/// Turns a flat picture of the title into a distance map: for every spot, how far it is to the
+/// nearest letter outline (below zero inside a letter). The shader gives those letters depth.
+namespace blood_intro.letters
+
+pub const W: u64 = 1536u64
+pub const H: u64 = 384u64
+/// Pixels for one unit of the 3D world.
+pub const SCALE: f32 = 80.0
+const FAR: f32 = 1000000.0
+
+/// For each spot of one line, the smallest `line[j] + (i - j) * (i - j)` over all `j`.
+/// This is the lower outline of a row of parabolas (Felzenszwalb and Huttenlocher).
+fn sweep(line: [f32], mut out: [f32], mut at: [u64], mut from: [f32]) {
+    let n = line.len
+    let k: u64 = 0
+    at[0] = 0
+    from[0] = -FAR * 10.0
+    for q in 1..n {
+        let fq = q.to_f32()
+        let s = meet(line, at[k], fq, line[q])
+        while s <= from[k] && k > 0 {
+            k -= 1
+            s = meet(line, at[k], fq, line[q])
+        }
+        k += 1
+        at[k] = q
+        from[k] = s
+    }
+    let last = k
+    k = 0
+    for q in 0..n {
+        while k < last && from[k + 1] < q.to_f32() { k += 1 }
+        let d = q.to_f32() - at[k].to_f32()
+        out[q] = d * d + line[at[k]]
+    }
+}
+
+/// Where the parabola at `j` crosses the one at `fq`.
+fn meet(line: [f32], j: u64, fq: f32, top: f32) -> f32 {
+    let fj = j.to_f32()
+    ((top + fq * fq) - (line[j] + fj * fj)) / (2.0 * (fq - fj))
+}
+
+/// Squared distance, in pixels, from every pixel to the nearest one where `ink` is on (or off).
+fn squared(ink: [u8], w: u64, h: u64, on: bool) -> Vec<f32> {
+    let grid = Vec.filled<f32>(w * h, 0.0)
+    for i in 0..(w * h) { if (ink[i] > 127u8) != on { grid[i] = FAR } }
+    let n = if w > h { w } else { h }
+    let at = Vec.filled<u64>(n, 0)
+    let from = Vec.filled<f32>(n, 0.0)
+    let line = Vec.filled<f32>(h, 0.0)
+    let done = Vec.filled<f32>(h, 0.0)
+    for x in 0..w {
+        for y in 0..h { line[y] = grid[y * w + x] }
+        sweep(line.view_of(), mut done, mut at, mut from)
+        for y in 0..h { grid[y * w + x] = done[y] }
+    }
+    let row = Vec.filled<f32>(w, 0.0)
+    let wide = Vec.filled<f32>(w, 0.0)
+    for y in 0..h {
+        for x in 0..w { row[x] = grid[y * w + x] }
+        sweep(row.view_of(), mut wide, mut at, mut from)
+        for x in 0..w { grid[y * w + x] = wide[x] }
+    }
+    grid
+}
+
+/// The distance map of a `w` by `h` picture, in world units.
+pub fn distances(ink: [u8], w: u64, h: u64) -> Vec<f32> {
+    let to_ink = squared(ink, w, h, true)
+    let to_gap = squared(ink, w, h, false)
+    let raw = Vec.filled<f32>(w * h, 0.0)
+    for i in 0..(w * h) { raw[i] = (std.f32.sqrt(to_ink[i]) - std.f32.sqrt(to_gap[i])) / SCALE }
+    // A light blur hides the pixel steps of the outline.
+    let out = Vec.filled<f32>(w * h, 0.0)
+    for y in 0..h {
+        for x in 0..w {
+            let sum: f32 = 0.0
+            for j in 0..3u64 {
+                for i in 0..3u64 {
+                    let px = clamp_at(x + i, w)
+                    let py = clamp_at(y + j, h)
+                    sum += raw[py * w + px]
+                }
+            }
+            out[y * w + x] = sum / 9.0
+        }
+    }
+    out
+}
+
+/// `i - 1`, kept between 0 and `n - 1`.
+fn clamp_at(i: u64, n: u64) -> u64 { if i == 0 { 0 } else if i > n { n - 1 } else { i - 1 } }

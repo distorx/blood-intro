@@ -1,0 +1,11 @@
+namespace blood_intro.letters
+
+test "distances to a square are exact away from the blur" {
+    let w: u64 = 64
+    let ink = Vec.filled<u8>(w * w, 0u8)
+    for y in 20..40u64 { for x in 20..40u64 { ink[y * w + x] = 255u8 } }
+    let d = distances(ink.view_of(), w, w)
+    // Ten pixels left of the square, and near its middle.
+    assert std.f32.abs(d[30 * w + 10] * SCALE - 10.0) < 0.01
+    assert d[30 * w + 30] * SCALE < -8.5
+}

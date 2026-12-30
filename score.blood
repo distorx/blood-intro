@@ -1,0 +1,187 @@
+/// The soundtrack, made from sine waves and noise and timed by `blood_intro.film`.
+namespace blood_intro.score
+
+pub const RATE: u64 = 44100u64
+/// After this many seconds the ending repeats, `LOOP` seconds long.
+pub const TAIL: f32 = 40.7
+pub const LOOP: f32 = 12.0
+const TAU: f32 = 6.2831855
+const BLOCK: u64 = 8820u64
+
+pub fn loop_at() -> u64 { (TAIL * RATE.to_f32()).to_u64() }
+
+fn frames() -> u64 { loop_at() + (LOOP * RATE.to_f32()).to_u64() }
+
+/// A sine wave. The turn is worked out in `f64`, so high notes stay clean late in the film.
+fn sine(t: f64, hz: f32) -> f32 { std.f32.sin((std.f64.fract(t * hz.to_f64())).to_f32() * TAU) }
+
+fn hash(n: u64) -> f32 {
+    let x = (n + 1).wrapping_mul(0x9E3779B97F4A7C15u64)
+    x = (x ^ (x >> 29)).wrapping_mul(0xBF58476D1CE4E5B9u64)
+    x = x ^ (x >> 32)
+    (x & 0xFFFFu64).to_f32() / 32767.5 - 1.0
+}
+
+/// Smooth noise with nothing much above `hz`.
+fn noise(t: f64, hz: f32, seed: u64) -> f32 {
+    let p = t * hz.to_f64()
+    let i = p.to_u64()
+    let k = (p - i.to_f64()).to_f32()
+    let w = k * k * (3.0 - 2.0 * k)
+    let a = hash(i + seed * 1000003)
+    a + (hash(i + 1 + seed * 1000003) - a) * w
+}
+
+fn ramp(a: f32, b: f32, x: f32) -> f32 { blood_intro.film.smooth(a, b, x) }
+
+/// A warm note with a few overtones; `bright` from 0 to 1 adds more of them.
+fn horn(t: f64, hz: f32, bright: f32) -> f32 {
+    let s = sine(t, hz) + 0.5 * sine(t, hz * 2.0)
+    let gain: f32 = 0.42
+    for i in 3..8u64 {
+        gain *= 0.55 + 0.35 * bright
+        s += gain * sine(t, hz * i.to_f32())
+    }
+    s
+}
+
+/// A bell struck `a` seconds ago.
+fn bell(a: f32, hz: f32) -> f32 {
+    if a < 0.0 || a > 5.0 { return 0.0 }
+    let t = a.to_f64()
+    let hit = std.f32.min(a * 300.0, 1.0)
+    hit * (sine(t, hz) * std.f32.exp(-a * 1.3) + 0.45 * sine(t, hz * 2.76) * std.f32.exp(-a * 2.6) + 0.22 * sine(t, hz * 5.4) * std.f32.exp(-a * 5.0))
+}
+
+fn thump(a: f32) -> f32 {
+    if a < 0.0 || a > 1.0 { return 0.0 }
+    // The pitch falls quickly from 95 to 42 Hz.
+    let turn = 42.0 * a + 53.0 / 22.0 * (1.0 - std.f32.exp(-a * 22.0))
+    std.f32.sin(turn * TAU) * std.f32.exp(-a * 7.0) * std.f32.min(a * 400.0, 1.0)
+}
+
+/// Eight slow notes over the title, in D minor. All fit the 12-second loop.
+const MELODY: [f32; 8] = [293.6667, 349.25, 440.0, 392.0, 349.25, 329.6667, 293.6667, 220.0]
+
+/// The dry sound at time `t`: left and right.
+fn dry(t: f64) -> (f32, f32) {
+    let s = t.to_f32()
+    let burst = blood_intro.film.BURST
+    let hush = ramp(blood_intro.film.HUSH, blood_intro.film.HUSH - 0.25, s)
+    let l: f32 = 0.0
+    let r: f32 = 0.0
+    // The low drone under everything but the hush. Its notes repeat exactly every 12 seconds.
+    let deep = if s < burst { ramp(0.0, 3.0, s) * hush } else { ramp(burst + 0.2, burst + 2.0, s) }
+    let swell = 0.75 + 0.25 * sine(t, 0.25)
+    let drone = (sine(t, 36.6667) + 0.55 * sine(t, 73.4167) + 0.25 * sine(t, 110.0) * swell) * deep * 0.20
+    l += drone + 0.05 * deep * sine(t, 73.0833)
+    r += drone + 0.05 * deep * sine(t, 73.75)
+    // Heartbeats, each a double thump.
+    let age = blood_intro.film.beat_age(s)
+    let heart = (thump(age) + 0.6 * thump(age - 0.27)) * (if s < burst { 0.42 + 0.20 * ramp(blood_intro.film.CORE, blood_intro.film.HUSH, s) } else { 0.34 })
+    l += heart
+    r += heart
+    if s < burst {
+        // Horns that climb from shot to shot.
+        let one = ramp(1.5, 4.5, s) * ramp(6.2, 5.0, s)
+        let two = ramp(5.4, 7.0, s) * hush
+        let three = ramp(blood_intro.film.CORE, blood_intro.film.HUSH, s) * hush
+        let a = horn(t, 73.4167, one) * one * 0.06 + horn(t, 110.0, two) * two * 0.05 + horn(t, 146.8333, three) * three * 0.07
+        let b = horn(t, 73.5833, one) * one * 0.06 + horn(t, 116.5, two) * two * 0.045 + horn(t, 155.5833, three) * three * 0.06
+        l += a + 0.4 * b
+        r += b + 0.4 * a
+        // Wind, then the rush of the flight, louder at each stone gate.
+        let fly = ramp(blood_intro.film.FLIGHT - 0.4, blood_intro.film.FLIGHT + 1.0, s) * ramp(blood_intro.film.CORE + 0.3, blood_intro.film.CORE - 0.6, s)
+        let gate = 0.45 + 0.55 * std.f32.max(sine(t - 5.5, 0.72), 0.0)
+        let wind = 0.05 * ramp(0.0, 2.0, s) * hush
+        l += noise(t, 500.0 + 700.0 * fly, 1) * (wind + fly * gate * 0.13)
+        r += noise(t, 500.0 + 700.0 * fly, 2) * (wind + fly * gate * 0.13)
+        // Drums in the flight.
+        if fly > 0.0 {
+            let d = std.f32.rem_euclid(s - blood_intro.film.FLIGHT, 0.4375)
+            let hit = thump(d) * 0.26 * fly
+            l += hit
+            r += hit
+        }
+        // A rising scream toward the burst.
+        if s > blood_intro.film.CORE {
+            let k = s - blood_intro.film.CORE
+            let turn = 110.0 * k + 26.0 * k * k
+            let up = ramp(0.0, 4.5, k) * hush * 0.07
+            l += std.f32.sin(turn * TAU) * up + noise(t, 1500.0 + 1500.0 * k, 3) * up * 0.9
+            r += std.f32.sin(turn * 1.006 * TAU) * up + noise(t, 1500.0 + 1500.0 * k, 4) * up * 0.9
+        }
+        for i in 0..4u64 {
+            let a = s - blood_intro.film.STRIKES[i] - 0.08
+            if a < 0.0 || a > 3.5 { continue }
+            let crack = std.f32.exp(-a * 9.0) * 0.30
+            let roll = std.f32.exp(-a * 1.3) * 0.36
+            l += noise(t, 7000.0, 5) * crack + noise(t, 130.0, 6) * roll
+            r += noise(t, 7000.0, 7) * crack + noise(t, 130.0, 8) * roll
+        }
+    } else {
+        let a = s - burst
+        // The burst: a falling boom, a wall of noise and a metal clang.
+        if a < 7.0 {
+            let turn = 27.0 * a + 75.0 / 3.0 * (1.0 - std.f32.exp(-a * 3.0))
+            let boom = std.f32.sin(turn * TAU) * std.f32.exp(-a * 0.75) * 0.85
+            let blast = std.f32.exp(-a * 1.9) * 0.45
+            let rumble = std.f32.exp(-a * 0.7) * 0.30
+            let clang = (bell(a, 146.8) + 0.7 * bell(a, 207.6)) * 0.22
+            l += boom + clang + noise(t, 6000.0, 9) * blast + noise(t, 110.0, 10) * rumble
+            r += boom + clang + noise(t, 6000.0, 11) * blast + noise(t, 110.0, 12) * rumble
+        }
+        // The theme: a wide minor chord and a bell melody.
+        let open = ramp(0.1, 1.6, a)
+        let soft = 0.55 + 0.45 * ramp(9.0, 5.0, a)
+        let chord = horn(t, 73.4167, soft) * 0.085 + horn(t, 146.8333, soft) * 0.045
+        l += open * soft * (chord + horn(t, 174.5833, soft) * 0.045)
+        r += open * soft * (chord + horn(t, 220.0, soft) * 0.040)
+        let step = (a / 1.5).to_u64()
+        for back in 0..4u64 {
+            if step < back + 1 { continue }
+            let n = step - back
+            let ring = bell(a - n.to_f32() * 1.5, MELODY[n % 8]) * 0.10
+            if n % 2 == 0 { l += ring; r += ring * 0.6 } else { l += ring * 0.6; r += ring }
+        }
+    }
+    (l, r)
+}
+
+/// Adds a long, dark echo, as in a cathedral. `s` holds left and right samples in turn.
+fn hall(mut s: Vec<f32>) {
+    let sizes: [u64; 8] = [2473, 2767, 3217, 3557, 2539, 2843, 3169, 3643]
+    for side in 0..2u64 {
+        let wet = Vec.filled<f32>(s.len() / 2, 0.0)
+        for c in 0..4u64 {
+            let n = sizes[side * 4 + c]
+            let ring = Vec.filled<f32>(n, 0.0)
+            let at: u64 = 0
+            let low: f32 = 0.0
+            for i in 0..wet.len() {
+                let y = ring[at]
+                low += (y - low) * 0.42
+                ring[at] = s[i * 2 + side] + low * 0.86
+                wet[i] += y
+                at += 1
+                if at == n { at = 0 }
+            }
+        }
+        for i in 0..wet.len() { s[i * 2 + side] += wet[i] * 0.085 }
+    }
+}
+
+/// The whole soundtrack: left and right samples in turn, between -1 and 1.
+pub fn render() -> Vec<f32> needs { std.tasks.Tasks } {
+    let out = Vec.filled<f32>(frames() * 2, 0.0)
+    std.tasks.par_for_chunks_mut(mut out, BLOCK) { k, mut part =>
+        for i in 0..(part.len / 2) {
+            let (l, r) = dry((k * BLOCK / 2 + i).to_f64() / RATE.to_f64())
+            part[i * 2] = l
+            part[i * 2 + 1] = r
+        }
+    }
+    hall(mut out)
+    for i in 0..out.len() { out[i] = std.f32.tanh(out[i] * 1.05) * 0.88 }
+    out
+}

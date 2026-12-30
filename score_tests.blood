@@ -1,0 +1,30 @@
+namespace blood_intro.score
+
+fn loudness(s: Vec<f32>, from: f32, to: f32) -> f32 {
+    let sum: f64 = 0.0
+    let a = (from * 44100.0).to_u64() * 2
+    let b = (to * 44100.0).to_u64() * 2
+    for i in a..b { sum += (s[i] * s[i]).to_f64() }
+    std.f64.sqrt(sum / (b - a).to_f64()).to_f32()
+}
+
+test "the music builds, falls silent, bursts, and loops without a click" {
+    let s = provide { std.tasks.PoolTasks } { render() }
+    let top: f32 = 0.0
+    for i in 0..s.len() {
+        assert s[i] == s[i]
+        top = std.f32.max(top, std.f32.abs(s[i]))
+    }
+    assert top > 0.6 && top < 0.9
+    let opening = loudness(s, 1.0, 3.0)
+    let climb = loudness(s, 14.5, 15.7)
+    let hush = loudness(s, 16.4, 16.68)
+    let burst = loudness(s, 16.75, 17.5)
+    let ending = loudness(s, 41.0, 52.0)
+    assert climb > opening * 1.3
+    assert hush < climb * 0.5
+    assert burst > climb * 1.5
+    assert ending > 0.03 && ending < burst
+    let seam = loop_at() * 2
+    assert std.f32.abs(s[seam] - s[s.len() - 2]) < 0.05
+}

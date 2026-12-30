@@ -1,0 +1,14 @@
+Package {
+    name: "blood_intro"
+    version: "0.1.0"
+    entry: "blood_intro.main"
+    ffi: .Some { value: Ffi {
+        symbols: ["intro_*"]
+        windows: Link {
+            c_sources: ["win/host.c"]
+            include_dirs: ["win"]
+            c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]
+            libs: ["d3d11", "dxgi", "d3dcompiler", "dxguid", "user32", "gdi32", "winmm"]
+        }
+    } }
+}

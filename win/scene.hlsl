@@ -1,0 +1,447 @@
+// The whole picture. `scene_ps` follows a ray for every pixel through a world made of formulas;
+// `down_ps` and `up_ps` spread bright light into a glow; `final_ps` grades, adds text and film grain.
+cbuffer P : register(b0) {
+    float4 A;   // width, height, time, scene scale
+    float4 B;   // eye, zoom
+    float4 C;   // look-at point, roll
+    float4 D;   // flash, brightness, orb radius, orb charge
+    float4 E;   // shock ring radius, title rise, lightning, beat
+    float4 F;   // caption 1, caption 2, press enter, title heat
+    float4 G;   // seconds since the burst, spare
+    float4 H[5];
+};
+Texture2D<float> title_tex : register(t0);
+Texture2D<float> caps_tex : register(t1);
+Texture2D src : register(t2);
+Texture2D glow : register(t3);
+SamplerState smp : register(s0);
+
+#define TIME A.z
+static const float3 ARENA = float3(0, 6, 20);
+static const float3 TITLE = float3(0, 4.6, 20);
+static const float3 MOON = normalize(float3(0.0, 0.30, 1.0));
+static const float FAR = 170;
+
+float4 vs(uint id : SV_VertexID) : SV_Position {
+    return float4(id == 2 ? 3 : -1, id == 1 ? 3 : -1, 0, 1);
+}
+
+float h1(float n) { return frac(sin(n) * 43758.5453); }
+float h2(float2 p) { p = frac(p * float2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x * 7.13); }
+float h3(float3 p) { p = frac(p * 0.1031); p += dot(p, p.zyx + 31.32); return frac((p.x + p.y) * p.z); }
+float n2(float2 p) {
+    float2 i = floor(p), f = frac(p); f = f * f * (3 - 2 * f);
+    return lerp(lerp(h2(i), h2(i + float2(1, 0)), f.x), lerp(h2(i + float2(0, 1)), h2(i + 1), f.x), f.y);
+}
+float n3(float3 p) {
+    float3 i = floor(p), f = frac(p); f = f * f * (3 - 2 * f);
+    return lerp(lerp(lerp(h3(i), h3(i + float3(1, 0, 0)), f.x), lerp(h3(i + float3(0, 1, 0)), h3(i + float3(1, 1, 0)), f.x), f.y),
+        lerp(lerp(h3(i + float3(0, 0, 1)), h3(i + float3(1, 0, 1)), f.x), lerp(h3(i + float3(0, 1, 1)), h3(i + 1), f.x), f.y), f.z);
+}
+float fbm(float2 p, int n) {
+    float a = 0.5, s = 0;
+    for (int i = 0; i < n; i++) { s += a * n2(p); p = mul(float2x2(1.6, 1.2, -1.2, 1.6), p) + 7.3; a *= 0.5; }
+    return s;
+}
+float2 rot(float2 p, float a) { float s = sin(a), c = cos(a); return float2(c * p.x - s * p.y, s * p.x + c * p.y); }
+float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0) / k; return min(a, b) - h * h * k * 0.25; }
+
+// ---- light from the sky
+
+float3 sky(float3 rd, int oct) {
+    float up = max(rd.y, 0);
+    float3 c = lerp(float3(0.085, 0.006, 0.009), float3(0.003, 0.001, 0.004), saturate(pow(up * 1.7, 0.5)));
+    float m = dot(rd, MOON);
+    float ang = acos(clamp(m, -1, 1));
+    c += float3(0.24, 0.026, 0.018) * exp(-ang * 4.0) + float3(0.40, 0.065, 0.04) * exp(-ang * 12);
+    const float R = 0.215;
+    if (ang < R + 0.01) {
+        float3 mx = normalize(cross(float3(0, 1, 0), MOON)), my = cross(MOON, mx);
+        float2 q = float2(dot(rd, mx), dot(rd, my)) / sin(R);
+        float z = sqrt(saturate(1 - dot(q, q)));
+        float land = fbm(q * 2.6 + 4, oct) * 0.75 + fbm(q * 8 + 1, oct) * 0.35;
+        float3 s = lerp(float3(0.13, 0.010, 0.008), float3(0.86, 0.17, 0.085), smoothstep(0.28, 0.76, land)) * (0.40 + 0.75 * z);
+        c = lerp(c, s, smoothstep(R + 0.004, R - 0.004, ang));
+    }
+    if (rd.y > 0.01) {
+        float2 u = rd.xz / (rd.y + 0.16);
+        float f = fbm(u * 1.15 + float2(TIME * 0.03, -TIME * 0.05), oct + 1);
+        float cloud = smoothstep(0.42, 0.78, f) * smoothstep(0.0, 0.10, rd.y);
+        float rim = exp(-ang * 3.2);
+        float3 cc = float3(0.018, 0.004, 0.007) + float3(0.42, 0.055, 0.035) * rim * (1 - smoothstep(0.5, 0.8, f)) * 0.9;
+        cc += E.z * float3(1.5, 0.75, 0.95) * pow(saturate(f * 1.3), 3) * exp(-6 * abs(u.x - 1.2 * sin(floor(TIME * 0.7) * 5.1)) * 0.25);
+        c = lerp(c, cc, cloud * 0.85);
+    }
+    return c;
+}
+
+// The sky plus lamps behind the camera that only shiny things see, as in a photo studio.
+float3 studio(float3 rd) {
+    float3 c = sky(rd, 2);
+    float3 l = normalize(float3(-0.45, 0.62, -0.70)), x = normalize(cross(float3(0, 1, 0), l)), y = cross(l, x);
+    float2 q = float2(dot(rd, x), dot(rd, y)) / max(dot(rd, l), 0.001);
+    if (dot(rd, l) > 0) c += float3(3.4, 2.7, 2.5) * smoothstep(0.62, 0.42, abs(q.x)) * smoothstep(0.30, 0.16, abs(q.y));
+    float strip = smoothstep(0.06, 0.0, abs(rd.x - 0.78)) * smoothstep(0.75, 0.3, abs(rd.y - 0.1)) * step(rd.z, 0.3);
+    return c + float3(2.6, 0.55, 0.25) * strip + E.z * float3(0.8, 0.5, 0.6) * saturate(rd.y);
+}
+
+// ---- the solid world
+
+float hexa(float2 p, float r) { p = abs(p); return max(p.x * 0.8660254 + p.y * 0.5, p.y) - r; }
+
+float rocks(float3 p) {
+    const float S = 8;
+    float2 id = floor(p.xz / S), q = p.xz - (id + 0.5) * S;
+    float edge = min(S * 0.5 - abs(q.x), S * 0.5 - abs(q.y));
+    float2 mid = (id + 0.5) * S;
+    float d = edge + 0.35;
+    float r0 = h2(id + 71.3);
+    bool open = abs(mid.x) < 7 || length(mid - ARENA.xz) < 27 || mid.y < -100 || (mid.y > 60) || r0 < 0.16;
+    if (!open) {
+        float r1 = h2(id * 1.7 + 3.1), r2 = h2(id * 2.3 + 9.7);
+        float tall = 7 + 20 * r0 * r0 + 9 * saturate((abs(mid.x) - 10) * 0.05);
+        q += (float2(r1, r2) - 0.5) * 1.1;
+        q.x += (p.y / tall) * (r2 - 0.5) * 1.8;
+        q = rot(q, r1 * 6.28);
+        float2 k = float2(q.x * 1.0, q.y * (1.0 + r2 * 0.5));
+        float w = (1.35 + 1.0 * r1) * (1 - 0.62 * saturate(p.y / tall));
+        float a = hexa(k, w);
+        // A shorter crystal leans on the first one.
+        float b = max(hexa(rot(q - float2(w * 0.9, 0.3), 0.6), w * 0.62), p.y - tall * 0.55 - q.x * 1.2);
+        float cut = p.y - tall + q.x * 1.5 + q.y * 0.7;
+        d = min(d, min(max(a, cut * 0.6), b) * 0.82);
+    }
+    return d;
+}
+
+// Broken stone rings that the camera flies through.
+float gates(float3 p) {
+    if (p.z < -98 || p.z > -14) return 9;
+    float id = floor((p.z + 98) / 21);
+    float3 q = float3(p.x, p.y - 1.5, p.z + 98 - (id + 0.5) * 21);
+    float a = atan2(q.y, q.x) + id * 0.7;
+    float n = floor(a / 0.5236), off = h1(n + id * 17.0);
+    float r = length(q.xy) - 6.3 - off * 0.35;
+    float d = max(abs(r) - 0.62, abs(q.z) - 0.75 - off * 0.3);
+    float joint = 0.05 - abs(frac(a / 0.5236) - 0.5 < 0 ? frac(a / 0.5236) : 1 - frac(a / 0.5236)) * 0.5236 * 6.3;
+    d = max(d, joint);
+    return max(d, off > 0.86 ? 0.4 : -9) * 0.8;
+}
+
+float orb(float3 p) {
+    float3 q = p - ARENA;
+    float R = D.z, l = length(q);
+    if (R < 0.02) return 1e3;
+    if (l > R + 3.4) return l - R - 2.6;
+    float t = TIME;
+    float amp = 0.10 + 0.22 * D.w;
+    float d = l - R * (1 + 0.05 * E.w);
+    d += amp * (sin(q.x * 2.3 + t * 2.1) * sin(q.y * 2.6 - t * 1.7) * sin(q.z * 2.2 + t * 1.3)) * R * 0.5;
+    d += amp * 0.30 * sin(q.x * 6.1 - t * 4) * sin(q.y * 5.3 + t * 3) * sin(q.z * 5.7 + t * 5) * D.w;
+    for (int i = 0; i < 7; i++) {
+        float f = i, a = t * (0.9 + 0.13 * f) + f * 2.4;
+        float reach = R * (1.15 + 0.28 * sin(t * 1.1 + f * 1.7));
+        float3 c = float3(cos(a) * reach, sin(t * 0.8 + f * 2.1) * R * 0.75, sin(a) * reach);
+        d = smin(d, length(q - c) - 0.20 * R * (0.7 + 0.5 * h1(f + 3)), 0.55 * R);
+    }
+    return d * 0.72;
+}
+
+float title_2d(float2 q) {
+    float2 uv = float2(q.x / 19.2 + 0.5, 0.5 - q.y / 4.8);
+    float2 c = clamp(uv, 0.004, 0.996);
+    return title_tex.SampleLevel(smp, c, 0) + length((uv - c) * float2(19.2, 4.8));
+}
+
+float title(float3 p) {
+    if (E.y <= 0.001) return 1e3;
+    float3 q = p - TITLE;
+    q.y += (1 - E.y) * 7.5;
+    float3 far = abs(q) - float3(9.4, 2.4, 1.1);
+    float box = length(max(far, 0));
+    if (box > 0.6) return box - 0.2;
+    float d2 = title_2d(q.xy);
+    // Toward its middle line it gets thicker, like letters cut with a chisel.
+    float2 w = float2(d2 + 0.07, abs(q.z) - 0.50 - clamp(-d2, 0, 0.36) * 1.15 + 0.07);
+    float d = min(max(w.x, w.y), 0) + length(max(w, 0)) - 0.07;
+    // Drips hang from the baseline wherever a letter stands above them.
+    if (q.y < -0.9) {
+        float cell = floor(q.x / 0.34), r = h1(cell * 1.37 + 2);
+        float x = (cell + 0.5 + (r - 0.5) * 0.4) * 0.34;
+        if (title_2d(float2(x, -1.22)) < -0.10 && r > 0.35) {
+            float len = 1.55 * (r - 0.3) * smoothstep(0.0, 1.0, saturate((G.x - 1.6 - r * 2.0) * 0.45));
+            float3 k = float3(q.x - x, q.y + 1.25, q.z + 0.30 - 0.5 * h1(cell + 9));
+            float down = clamp(-k.y, 0, len);
+            float bead = 0.055 + 0.055 * smoothstep(len - 0.35, len, down) * step(0.05, len);
+            k.y += down;
+            d = smin(d, length(k) - bead, 0.16);
+        }
+    }
+    return d * 0.68;
+}
+
+// Returns the distance to the nearest solid and what it is: 1 rock, 2 gate, 3 orb, 4 title.
+float2 map(float3 p) {
+    float2 r = float2(p.y > 39 ? p.y - 37 : rocks(p), 1);
+    float g = gates(p); if (g < r.x) r = float2(g, 2);
+    float o = orb(p); if (o < r.x) r = float2(o, 3);
+    float t = title(p); if (t < r.x) r = float2(t, 4);
+    return r;
+}
+
+float3 normal(float3 p, float e) {
+    float2 k = float2(1, -1);
+    float3 g = k.xyy * map(p + k.xyy * e).x + k.yyx * map(p + k.yyx * e).x + k.yxy * map(p + k.yxy * e).x + k.xxx * map(p + k.xxx * e).x;
+    return g / max(length(g), 1e-7);
+}
+
+float2 march(float3 ro, float3 rd, float far, int steps) {
+    float t = 0.05;
+    for (int i = 0; i < steps; i++) {
+        float2 h = map(ro + rd * t);
+        if (h.x < 0.0009 * t + 0.0008) return float2(t, h.y);
+        t += h.x;
+        // Nothing stands higher than 37, so a rising ray above that only meets sky.
+        if (t > far || (rd.y > 0 && ro.y + rd.y * t > 37)) break;
+    }
+    return float2(far, 0);
+}
+
+float3 haze(float3 c, float3 rd, float t) {
+    float m = saturate(dot(rd, MOON));
+    float3 f = float3(0.020, 0.0022, 0.0035) + float3(0.17, 0.020, 0.013) * pow(m, 7);
+    return lerp(f, c, exp(-t * 0.0145));
+}
+
+float veins(float3 p) {
+    float w = n3(p * 0.55) + 0.5 * n3(p * 1.4 + 5);
+    float l = smoothstep(0.045, 0.0, abs(w - 0.75)) + 0.35 * smoothstep(0.16, 0.0, abs(w - 0.75));
+    return l * smoothstep(0.35, 0.65, n3(p * 0.23 + 11));
+}
+
+float3 shade(float3 p, float3 rd, float id, float t, bool full) {
+    float3 n = normal(p, id > 2.5 ? 0.012 : 0.006 + 0.0006 * t);
+    float ndv = saturate(-dot(n, rd));
+    float fres = pow(1 - ndv, 5);
+    if (id > 3.5) {
+        // Blood runs down the letters, so their faces are never quite flat.
+        float3 w = p * float3(2.6, 1.1, 2.6) + float3(0, TIME * 0.35, 0);
+        n = normalize(n + (float3(n3(w), n3(w + 17), n3(w + 31)) - 0.5) * 0.34);
+        ndv = saturate(-dot(n, rd)); fres = pow(1 - ndv, 5);
+    }
+    if (id > 2.5) {
+        float3 r = reflect(rd, n);
+        float3 env = full ? studio(r) : sky(r, 2);
+        float wrap = saturate(0.5 + 0.5 * dot(n, normalize(float3(-0.4, 0.8, -0.5))));
+        float3 body = float3(0.30, 0.003, 0.007) * (0.10 + 0.90 * wrap * wrap) + float3(0.40, 0.02, 0.012) * pow(1 - ndv, 2) * 0.4;
+        float3 c = body * (id > 3.5 ? 0.55 : 0.7) + env * (0.13 + 0.85 * fres);
+        // Two lamps in front pick out the slopes of the liquid.
+        float3 la = normalize(float3(-0.55, 0.75, -0.55)), lb = normalize(float3(0.8, 0.15, -0.6));
+        float sa = saturate(dot(n, normalize(la - rd))), sb = saturate(dot(n, normalize(lb - rd)));
+        c += float3(1.0, 0.62, 0.55) * (pow(sa, 90) * 1.5 + pow(sa, 14) * 0.10) + float3(1.0, 0.16, 0.06) * (pow(sb, 60) * 0.9 + pow(sb, 8) * 0.12);
+        c += float3(0.34, 0.004, 0.007) * pow(saturate(dot(n, la)), 2) * (id > 3.5 ? 1 : 0.4);
+        if (id < 3.5) {
+            // Fire shows through cracks that open as the core charges.
+            float w = n3(p * 1.5 + float3(0, TIME * 0.8, 0)) + 0.5 * n3(p * 3.7 - TIME * 0.6);
+            float crack = smoothstep(0.05 + 0.13 * D.w * D.w, 0, abs(w - 0.75));
+            c += float3(4.6, 0.36, 0.045) * crack * crack * D.w * (0.5 + 0.8 * E.w);
+        }
+        else {
+            // Fresh from the fire: glowing seams that close as the letters cool.
+            float w = n3(p * 1.3 + float3(0, -TIME * 0.7, 0)) + 0.5 * n3(p * 3.3);
+            float hot = smoothstep(0.03 + 0.55 * F.w * F.w, 0, abs(w - 0.75));
+            c += float3(5.0, 0.48, 0.06) * hot * hot * smoothstep(0.02, 0.5, F.w);
+            // A bright line sweeps across the letters now and then.
+            float s = p.x + p.y * 0.6 - (frac(TIME / 6 - 0.55) * 60 - 18);
+            c += float3(1.2, 0.5, 0.4) * exp(-s * s * 5) * saturate(-n.z + 0.3) * step(0.98, E.y);
+        }
+        return c;
+    }
+    float3 bump = float3(n3(p * 2.7), n3(p * 2.7 + 9), n3(p * 2.7 + 21)) - 0.5;
+    float3 flat_n = n;
+    n = normalize(n + bump * 0.40);
+    float rim = pow(1 - saturate(-dot(flat_n, rd)), 3) * saturate(0.4 + dot(flat_n, MOON));
+    float3 c = float3(0.030, 0.020, 0.024) * (0.25 + 0.75 * n.y * 0.5 + 0.375);
+    c += float3(0.75, 0.13, 0.08) * (saturate(dot(n, MOON)) * 0.16 + rim * 0.5);
+    c += E.z * float3(0.75, 0.42, 0.55) * saturate(n.y * 0.6 + 0.4 - n.z * 0.3) * 0.6;
+    float3 h = normalize(MOON - rd);
+    c += float3(1.0, 0.25, 0.15) * pow(saturate(dot(n, h)), 40) * 0.6;
+    float wave = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(p.z * 0.22 + p.y * 0.35 - TIME * 3.0), 3) + E.w * 0.5;
+    float v = veins(p) * smoothstep(17, 1, p.y) * (id > 1.5 ? 1.7 : 1.0);
+    c += float3(3.0, 0.20, 0.05) * v * wave;
+    // The burning orb and the shock ring light the stones around them.
+    float3 to = ARENA - p; float dd = dot(to, to);
+    c += float3(1, 0.13, 0.05) * saturate(dot(n, normalize(to))) * (D.w * D.w * 26 + F.w * 40) / (12 + dd);
+    return c;
+}
+
+// ---- the sea
+
+float3 sea_normal(float2 p, float t) {
+    float2 g = 0;
+    float2 dir = float2(0.6, 0.8); float k = 0.55, a = 0.085;
+    for (int i = 0; i < 6; i++) {
+        float ph = dot(p, dir) * k + TIME * sqrt(k) * 1.5 + n2(p * 0.13 + i) * 3;
+        g += dir * cos(ph) * a * saturate(1.6 - t * k * 0.011);
+        dir = rot(dir, 1.9); k *= 1.75; a *= 0.80;
+    }
+    float2 q = p - ARENA.xz; float r = length(q) + 0.001;
+    float o = r - E.x;
+    if (E.x > 0) g += q / r * cos(o * 1.7) * exp(-o * o * 0.10) * 0.55;
+    // Rings under the orb, one for each heartbeat.
+    if (D.z > 0.02) g += q / r * sin(r * 3.2 - TIME * 7) * 0.16 * exp(-r * 0.22) * (0.4 + D.w);
+    return normalize(float3(-g.x, 1, -g.y));
+}
+
+float3 trace(float3 ro, float3 rd, out float dist) {
+    float sea = rd.y < -0.0005 ? -ro.y / rd.y : FAR;
+    float2 h = march(ro, rd, min(sea, FAR), 130);
+    dist = h.x;
+    if (h.y > 0.5) return haze(shade(ro + rd * h.x, rd, h.y, h.x, true), rd, h.x);
+    if (sea >= FAR) return sky(rd, 4);
+    float3 p = ro + rd * sea;
+    float3 n = sea_normal(p.xz, sea);
+    float3 r = reflect(rd, n); r.y = abs(r.y) + 0.004; r = normalize(r);
+    float2 q = march(p + float3(0, 0.02, 0), r, 60, 48);
+    float3 c;
+    if (q.y > 0.5) { float3 hp = p + r * q.x; c = haze(shade(hp, r, q.y, sea + q.x, false), r, q.x); }
+    else c = sky(r, 2);
+    float f = 0.06 + 0.94 * pow(1 - saturate(dot(n, -rd)), 5);
+    c = c * (0.16 + 0.84 * f) + float3(0.045, 0.0008, 0.002);
+    float o = length(p.xz - ARENA.xz) - E.x;
+    if (E.x > 0) c += float3(4.5, 0.5, 0.12) * exp(-o * o * 0.35) * exp(-E.x * 0.035);
+    float under = length(p.xz - ARENA.xz);
+    c += float3(1.6, 0.10, 0.02) * (D.w * D.w * 2 + F.w * 3) / (1 + under * under * 0.05) * 0.35;
+    return haze(c, rd, sea);
+}
+
+// ---- things that fly
+
+// Drops thrown out by the burst: real balls on real arcs.
+float3 spray(float3 c, float3 ro, float3 rd, float dist) {
+    if (G.x < 0 || G.x > 4.5) return c;
+    float best = dist;
+    for (int i = 0; i < 48; i++) {
+        float f = i;
+        float a = h1(f * 1.3) * 6.2832, up = h1(f * 2.7 + 1), sp = 5 + 11 * h1(f * 3.9 + 2);
+        float3 v = float3(cos(a) * sp, 2 + up * 11, sin(a) * sp);
+        float3 q = ARENA + v * G.x * 0.9 - float3(0, 4.4, 0) * G.x * G.x;
+        if (q.y < -0.3) continue;
+        float r = 0.10 + 0.26 * h1(f * 5.1) * h1(f * 7.7);
+        float3 oc = ro - q; float b = dot(oc, rd), k = b * b - dot(oc, oc) + r * r;
+        if (k < 0) continue;
+        float t = -b - sqrt(k);
+        if (t < 0.3 || t > best) continue;
+        best = t;
+        float3 n = (ro + rd * t - q) / r;
+        float fr = pow(1 - saturate(-dot(n, rd)), 5);
+        c = float3(0.26, 0.004, 0.008) * (0.4 + 0.6 * n.y) + studio(reflect(rd, n)) * (0.1 + 0.8 * fr) + float3(4, 0.6, 0.1) * exp(-G.x * 1.8);
+    }
+    return c;
+}
+
+float3 embers(float3 ro, float3 rd, float dist) {
+    float3 c = 0;
+    const float S = 14;
+    for (int i = 0; i < 30; i++) {
+        float f = i;
+        float3 h = float3(h1(f * 1.17 + 0.3), h1(f * 2.31 + 1.7), h1(f * 3.77 + 4.1));
+        float3 drift = float3(sin(TIME * 0.5 + f) * 0.7, TIME * (0.4 + 0.7 * h.x), cos(TIME * 0.4 + f * 2) * 0.7);
+        float3 q = (frac(h + (drift - ro) / S) - 0.5) * S;
+        float t = dot(q, rd);
+        if (t < 0.4 || t > dist) continue;
+        float d = length(q - rd * t);
+        float s = 0.011 + 0.012 * h.y;
+        c += float3(3.2, 0.65, 0.16) * exp(-d * d / (s * s)) * smoothstep(S * 0.5, S * 0.3, length(q)) * (0.5 + 0.5 * sin(TIME * 5 * h.z + f)) * smoothstep(0.4, 1.4, t);
+    }
+    return c;
+}
+
+float4 scene_ps(float4 at : SV_Position) : SV_Target {
+    float2 res = A.xy * A.w;
+    float2 u = (at.xy - 0.5 * res) / res.y; u.y = -u.y;
+    u = rot(u, C.w);
+    float3 ro = B.xyz, w = normalize(C.xyz - ro), x = normalize(cross(float3(0, 1, 0), w)), y = cross(w, x);
+    float3 rd = normalize(x * u.x + y * u.y + w * B.w);
+    float dist;
+    float3 c = trace(ro, rd, dist);
+    c = spray(c, ro, rd, dist);
+    // Light that the glowing core and the burst leave in the air.
+    float3 oc = ARENA - ro; float k = max(dot(oc, rd), 0);
+    float near = length(oc - rd * k);
+    if (k > 0 && dist > k - 4) c += float3(1.5, 0.13, 0.035) * (D.w * D.w * 1.6 * (0.8 + 0.4 * E.w)) / (1 + near * near * 0.5);
+    c += float3(1.5, 0.2, 0.06) * F.w * 0.9 / (1 + near * near * 0.02);
+    c += embers(ro, rd, dist);
+    return float4(min(max(c, 0), 40), 1);  // max also turns an invalid number into 0
+}
+
+// ---- glow and grading
+
+float4 down_ps(float4 at : SV_Position) : SV_Target {
+    uint w, h; src.GetDimensions(w, h);
+    if (w > 0) {
+        // The first step reads the scene and keeps only what is bright.
+        float2 px = 1 / float2(w, h), uv = at.xy * 2 * px * A.w, hi = A.w - px;
+        float3 s = 0;
+        for (int i = 0; i < 4; i++) {
+            float2 o = float2(i & 1 ? 1 : -1, i & 2 ? 1 : -1) * px;
+            float3 c = src.SampleLevel(smp, min(uv + o, hi), 0).rgb;
+            s += c / (1 + max(c.r, max(c.g, c.b)) * 0.25);
+        }
+        s *= 0.25;
+        return float4(s * smoothstep(0.25, 1.1, max(s.r, max(s.g, s.b))), 1);
+    }
+    glow.GetDimensions(w, h);
+    float2 px = 1 / float2(w, h), uv = at.xy * 2 * px;
+    float3 s = glow.SampleLevel(smp, uv, 0).rgb * 4;
+    for (int i = 0; i < 4; i++) s += glow.SampleLevel(smp, uv + float2(i & 1 ? 1.5 : -1.5, i & 2 ? 1.5 : -1.5) * px, 0).rgb;
+    return float4(s / 8, 1);
+}
+
+float4 up_ps(float4 at : SV_Position) : SV_Target {
+    uint w, h; glow.GetDimensions(w, h);
+    float2 px = 1 / float2(w, h), uv = at.xy * 0.5 * px;
+    float3 s = 0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
+        s += glow.SampleLevel(smp, uv + float2(x, y) * px, 0).rgb * (2 - abs(x)) * (2 - abs(y));
+    return float4(s / 16 * 0.85, 1);
+}
+
+float3 film(float3 x) { return saturate(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14)); }
+float3 scene_at(float2 uv) { return src.SampleLevel(smp, clamp(uv * A.w, 0, A.w - 1 / A.xy), 0).rgb; }
+
+// One line of text from the caption sheet, `size` of the screen's height tall, centred on `mid`.
+float caption(float2 uv, float row, float mid, float size) {
+    float2 q = float2((uv.x - 0.5) * A.x / A.y, uv.y - mid) / size;
+    if (abs(q.x) > 8 || abs(q.y) > 0.5) return 0;
+    return caps_tex.SampleLevel(smp, float2(q.x / 16 + 0.5, (row + q.y + 0.5) / 3), 0);
+}
+
+float4 final_ps(float4 at : SV_Position) : SV_Target {
+    float2 uv = at.xy / A.xy, m = uv - 0.5;
+    float split = 0.0012 + 0.012 * D.x;
+    float3 c = float3(scene_at(uv - m * split).r, scene_at(uv).g, scene_at(uv + m * split).b);
+    // Smooth stair-steps: blend along edges where brightness jumps.
+    float2 px = 1 / (A.xy * A.w);
+    float3 a = scene_at(uv + float2(px.x, 0)), b = scene_at(uv - float2(px.x, 0)), d = scene_at(uv + float2(0, px.y)), e = scene_at(uv - float2(0, px.y));
+    float3 lo = min(min(a, b), min(d, e)), hi = max(max(a, b), max(d, e));
+    float jump = saturate((film(hi).r - film(lo).r) * 2.5 - 0.15);
+    c = lerp(c, (a + b + d + e + 2 * c) / 6, jump * 0.8);
+    float3 g = glow.SampleLevel(smp, uv, 0).rgb;
+    c = c + g * 0.115;
+    c += D.x * float3(6, 3.2, 2.4);
+    c *= 1.15 * (1 - 0.75 * smoothstep(0.35, 1.05, length(m * float2(1.15, 1.0)) * 1.25));
+    c = film(c);
+    c = pow(c, 1 / 2.2);
+    c = lerp(c, c * c * (3 - 2 * c), 0.35);
+    float3 ink = float3(1.0, 0.88, 0.84);
+    c = lerp(c, ink, caption(uv, 0, 0.5, 0.10) * F.x);
+    c = lerp(c, ink, caption(uv, 1, 0.5, 0.10) * F.y);
+    c = lerp(c, ink, caption(uv, 2, 0.83, 0.066) * F.z);
+    c += (h2(at.xy + frac(TIME) * 911) - 0.5) * 0.035;
+    c *= D.y;
+    // Cinema bars on screens that are not already this wide.
+    float bar = 0.5 - 0.5 * (A.x / A.y) / 2.39;
+    if (min(uv.y, 1 - uv.y) < bar) c = 0;
+    return float4(c, 1);
+}

@@ -1,0 +1,11 @@
+*.bmp
+*.dll
+*.exe
+*.exp
+*.lib
+*.o
+*.obj
+*.pdb
+.blood/
+/blood_intro
+live.png
