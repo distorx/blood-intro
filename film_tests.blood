@@ -27,7 +27,12 @@ test "the flight stays inside the stone gates" {
 test "the core is gone when the title arrives" {
     assert params(BURST - 0.01, 100.0, 50.0, 1.0)[14] > 0.0
     let p = params(BURST + 0.01, 100.0, 50.0, 1.0)
-    assert p[14] == 0.0 && p[17] > 0.5 && p[12] > 0.9
+    assert p[14] == 0.0 && p[17] > 0.5 && p[12] > 0.85
+}
+
+test "the burst fades quickly and the menu stays visible" {
+    assert params(BURST + 0.4, 100.0, 50.0, 1.0)[12] < 0.01
+    assert params(REST + 2.4, 100.0, 50.0, 1.0)[22] == 1.0
 }
 
 test "the ending asks for a key and nothing before it does" {

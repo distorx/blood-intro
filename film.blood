@@ -132,7 +132,7 @@ fn shaken(c: Cam, t: f32) -> Cam {
 pub fn brightness(t: f32) -> f32 {
     let cut1 = std.f32.abs(t - FLIGHT)
     let cut2 = std.f32.abs(t - CORE)
-    smooth(0.2, 2.2, t) * smooth(0.0, 0.28, cut1) * smooth(0.0, 0.22, cut2)
+    smooth(0.0, 0.45, t) * smooth(0.0, 0.28, cut1) * smooth(0.0, 0.22, cut2)
 }
 
 /// A caption that fades in at `a` and out at `b`.
@@ -155,7 +155,7 @@ pub fn params(t: f32, w: f32, h: f32, scale: f32) -> [f32; 48] {
     p[9] = c.at.y
     p[10] = c.at.z
     p[11] = c.roll
-    p[12] = if a >= 0.0 { std.f32.exp(-a * 3.6) } else { 0.0 }
+    p[12] = if a >= 0.0 { std.f32.exp(-a * 12.0) } else { 0.0 }
     p[13] = brightness(t)
     p[14] = radius(t)
     p[15] = charge(t)
@@ -163,10 +163,11 @@ pub fn params(t: f32, w: f32, h: f32, scale: f32) -> [f32; 48] {
     p[17] = if a >= 0.0 { 0.55 + 0.45 * (1.0 - std.f32.exp(-a * 2.6)) } else { 0.0 }
     p[18] = lightning(t)
     p[19] = beat(t)
-    p[20] = shown(t, 1.4, 4.9)
+    p[20] = shown(t, 1.9, 4.9)
     p[21] = shown(t, 7.6, 10.6)
-    p[22] = smooth(REST, REST + 1.2, t) * (0.55 + 0.45 * std.f32.cos((t - REST - 1.2) * 2.6))
+    p[22] = smooth(REST, REST + 1.2, t)
     p[23] = if a >= 0.0 { std.f32.exp(-a * 0.85) } else { 0.0 }
     p[24] = a
+    p[27] = 0.26 - 0.49 * std.f32.min(t * t, 1.0)
     p
 }

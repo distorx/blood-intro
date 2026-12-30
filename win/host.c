@@ -73,6 +73,8 @@ static LRESULT CALLBACK on_msg(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (l & (1 << 30)) return 0;
         if (w == VK_ESCAPE) g.keys |= 1u;
         if (w == VK_RETURN || w == 'R') g.keys |= 2u;
+        if (w == 'L') g.keys |= 4u;
+        if (w == 'C') g.keys |= 8u;
         if (w == 'F') set_full(!g.full);
         return 0;
     case WM_SETCURSOR:
