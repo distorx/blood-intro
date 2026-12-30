@@ -9,3 +9,20 @@ test "distances to a square are exact away from the blur" {
     assert std.f32.abs(d[30 * w + 10] * SCALE - 10.0) < 0.01
     assert d[30 * w + 30] * SCALE < -8.5
 }
+
+test "a slanted outline has no steps" {
+    let w: u64 = 64
+    // Everything under the line y = 20 + x / 4 is ink, with the covered part of each pixel as its value.
+    let ink = Vec.filled<u8>(w * w, 0u8)
+    for y in 0..w {
+        for x in 0..w {
+            let cover = std.f32.clamp(y.to_f32() - 20.0 - x.to_f32() / 4.0 + 0.5, 0.0, 1.0)
+            ink[y * w + x] = (cover * 255.0).to_u8()
+        }
+    }
+    let d = distances(ink.view_of(), w, w)
+    for x in 16..48u64 {
+        let right = (20.0 + x.to_f32() / 4.0 - 26.0) * 0.9701 / SCALE
+        assert std.f32.abs(d[26 * w + x] - right) * SCALE < 0.2
+    }
+}

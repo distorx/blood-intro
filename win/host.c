@@ -1,5 +1,6 @@
 // The Windows side of the intro: one window, one Direct3D 11 device, a few full-screen shader
 // passes, text rasterised to pixels, and a sound buffer. All decisions are made in Blood.
+#define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
 #include <mmsystem.h>
 #include <mmreg.h>
@@ -41,7 +42,7 @@ static struct {
     uint32_t gpu_us;
     UINT w, h;
     uint32_t keys;
-    bool full, resized;
+    bool full, resized, loading;
     RECT windowed;
     HWAVEOUT wave;
     WAVEHDR hdr_a, hdr_b;
@@ -80,7 +81,26 @@ static LRESULT CALLBACK on_msg(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_SETCURSOR:
         if (g.full && LOWORD(l) == HTCLIENT) { SetCursor(NULL); return TRUE; }
         break;
+    case WM_PAINT:
+        if (g.loading) {
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(h, &ps);
+            RECT r;
+            GetClientRect(h, &r);
+            FillRect(dc, &r, (HBRUSH)GetStockObject(BLACK_BRUSH));
+            HFONT f = CreateFontW(-max(r.bottom / 45, 14), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Georgia");
+            HGDIOBJ old = SelectObject(dc, f);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, RGB(190, 60, 45));
+            DrawTextW(dc, L"PREPARING THE FILM.  THE FIRST START TAKES A MOMENT.", -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            SelectObject(dc, old);
+            DeleteObject(f);
+            EndPaint(h, &ps);
+            return 0;
+        }
+        break;
     case WM_ERASEBKGND: return 1;
+    default: break;
     }
     return DefWindowProcW(h, m, w, l);
 }
@@ -175,7 +195,31 @@ static bool shaders(void) {
     return ok;
 }
 
-// Opens the window (hidden when `show` is 0) and compiles the shaders. 0 means success.
+static DWORD WINAPI shaders_task(void *unused) { (void)unused; return shaders() ? 0 : 7; }
+
+// Prepares the shaders on another thread, so that the window keeps answering: a graphics driver that
+// sees them for the first time can need more than 10 seconds. Returns -1 when the viewer quits.
+static int32_t load_shaders(void) {
+    HANDLE task = CreateThread(NULL, 0, shaders_task, NULL, 0, NULL);
+    if (!task) return shaders() ? 0 : 7;
+    ULONGLONG start = GetTickCount64();
+    DWORD rc = 7;
+    while (MsgWaitForMultipleObjects(1, &task, FALSE, 50, QS_ALLINPUT) != WAIT_OBJECT_0) {
+        MSG m;
+        while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+        if (g.keys & 1u) { ShowWindow(g.wnd, SW_HIDE); return -1; }
+        // A quick start shows no message.
+        if (!g.loading && GetTickCount64() - start > 600) { g.loading = true; InvalidateRect(g.wnd, NULL, FALSE); }
+    }
+    GetExitCodeThread(task, &rc);
+    CloseHandle(task);
+    g.loading = false;
+    g.keys &= 4u;  // keep only a press of L
+    return (int32_t)rc;
+}
+
+// Opens the window (hidden when `show` is 0) and compiles the shaders. 0 means success, and -1 that
+// the viewer quit while waiting.
 int32_t intro_open(uint32_t w, uint32_t h, uint32_t show) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HINSTANCE inst = GetModuleHandleW(NULL);
@@ -211,7 +255,7 @@ int32_t intro_open(uint32_t w, uint32_t h, uint32_t show) {
 
     D3D11_BUFFER_DESC bd = { .ByteWidth = PARAMS * 4, .Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_CONSTANT_BUFFER };
     D3D11_SAMPLER_DESC sm = { .Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR, .AddressU = D3D11_TEXTURE_ADDRESS_CLAMP,
-        .AddressV = D3D11_TEXTURE_ADDRESS_CLAMP, .AddressW = D3D11_TEXTURE_ADDRESS_CLAMP, .MaxLOD = D3D11_FLOAT32_MAX };
+        .AddressV = D3D11_TEXTURE_ADDRESS_CLAMP, .AddressW = D3D11_TEXTURE_ADDRESS_CLAMP, .ComparisonFunc = D3D11_COMPARISON_NEVER, .MaxLOD = D3D11_FLOAT32_MAX };
     D3D11_BLEND_DESC bl = { .RenderTarget[0] = { TRUE, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD,
         D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL } };
     if (FAILED(ID3D11Device_CreateBuffer(g.dev, &bd, NULL, &g.cb)) || FAILED(ID3D11Device_CreateSamplerState(g.dev, &sm, &g.smp))
@@ -221,7 +265,7 @@ int32_t intro_open(uint32_t w, uint32_t h, uint32_t show) {
         if (FAILED(ID3D11Device_CreateQuery(g.dev, &a, &g.dis[i])) || FAILED(ID3D11Device_CreateQuery(g.dev, &b, &g.t0[i]))
             || FAILED(ID3D11Device_CreateQuery(g.dev, &b, &g.t1[i]))) return 6;
     }
-    return shaders() ? 0 : 7;
+    return load_shaders();
 }
 
 // Draws one centred line of capitals into `out` (one byte per pixel) with its baseline at `base`.
@@ -362,7 +406,7 @@ int32_t intro_save(const uint8_t *path, size_t n) {
             fwrite(&fh, sizeof fh, 1, f); fwrite(&ih, sizeof ih, 1, f);
             for (UINT y = 0; y < d.Height; y++) {
                 uint8_t *row = (uint8_t *)m.pData + (size_t)y * m.RowPitch;
-                for (UINT x = 0; x < d.Width; x++) { uint8_t r = row[x * 4]; row[x * 4] = row[x * 4 + 2]; row[x * 4 + 2] = r; }
+                for (UINT x = 0; x < d.Width; x++) { uint8_t *c = row + (size_t)x * 4, r = c[0]; c[0] = c[2]; c[2] = r; }
                 fwrite(row, 4, d.Width, f);
             }
             ID3D11DeviceContext_Unmap(g.ctx, (ID3D11Resource *)cpu, 0);

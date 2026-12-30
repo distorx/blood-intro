@@ -42,9 +42,16 @@ fn meet(line: [f32], j: u64, fq: f32, top: f32) -> f32 {
 }
 
 /// Squared distance, in pixels, from every pixel to the nearest one where `ink` is on (or off).
+/// A half-covered pixel on an outline counts as partly there, so slanted outlines come out smooth
+/// instead of in steps.
 fn squared(ink: [u8], w: u64, h: u64, on: bool) -> Vec<f32> {
     let grid = Vec.filled<f32>(w * h, 0.0)
-    for i in 0..(w * h) { if (ink[i] > 127u8) != on { grid[i] = FAR } }
+    for i in 0..(w * h) {
+        let cover = ink[i].to_f32() / 255.0
+        let there = if on { cover } else { 1.0 - cover }
+        let short = std.f32.max(0.5 - there, 0.0)
+        grid[i] = if there <= 0.0 { FAR } else { short * short }
+    }
     let n = if w > h { w } else { h }
     let at = Vec.filled<u64>(n, 0)
     let from = Vec.filled<f32>(n, 0.0)
@@ -71,7 +78,11 @@ pub fn distances(ink: [u8], w: u64, h: u64) -> Vec<f32> {
     let to_gap = squared(ink, w, h, false)
     let raw = Vec.filled<f32>(w * h, 0.0)
     for i in 0..(w * h) { raw[i] = (std.f32.sqrt(to_ink[i]) - std.f32.sqrt(to_gap[i])) / SCALE }
-    // A light blur hides the pixel steps of the outline.
+    blurred(blurred(raw, w, h), w, h)
+}
+
+/// Every spot averaged with its eight neighbours, which hides what is left of the pixel steps.
+fn blurred(raw: Vec<f32>, w: u64, h: u64) -> Vec<f32> {
     let out = Vec.filled<f32>(w * h, 0.0)
     for y in 0..h {
         for x in 0..w {

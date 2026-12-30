@@ -4,7 +4,7 @@ This is a 25-second game opening with music, written in [Blood](https://github.c
 and one shader. There are no 3D models, pictures or sound files in it: code works everything out
 while it plays, at up to full resolution on your graphics card.
 
-![Eclipse Edition: moonlit sea, engraved gates, burst and title screen](docs/eclipse.png)
+![Eclipse Edition: engraved gates, the burning core, the burst and the title screen](docs/eclipse.jpg)
 
 A falling drop reveals an eclipsed moon. Fly through the gates and watch the core burst into the title.
 This is a standalone cinematic, not a playable game.
@@ -50,19 +50,19 @@ blood build blood_intro.main --release -o blood-intro.exe
 .\blood-intro.exe
 ```
 
-The first start can take about 10 seconds, because your graphics driver has to translate the shader.
+The first start can take 10 seconds or more, because your graphics driver has to translate the shader.
 After that it is quick.
 
 | Key | Does |
 |---|---|
 | `Enter` or `R` | Play again from the start |
-| `L` | Toggle reduced flashes (not flash-free) |
+| `L` | Reduce the flashes, or bring them back (reduced is not flash-free). Your choice is remembered |
 | `C` | Show or hide credits on the title screen |
 | `F` | Full screen or window |
 | `Esc` | Quit |
 
-To start with reduced flashes, set `$env:INTRO_DIM = "1"` before launching from PowerShell.
-Use `Remove-Item Env:INTRO_DIM` to restore normal startup in that shell.
+To choose before the film starts, set `$env:INTRO_DIM` to `"1"` (reduced) or `"0"` (full) in PowerShell.
+It wins over the remembered choice until you run `Remove-Item Env:INTRO_DIM`.
 
 To install it with Start menu and desktop shortcuts, run
 `powershell -ExecutionPolicy Bypass -File scripts\install.ps1`. Add `-Uninstall` to remove it.
@@ -248,11 +248,11 @@ letters:
 A wider word needs a smaller size. If its ends are cut off, make the size smaller. Capitals work best,
 because the picture has little room below the line.
 
-In `CAPTIONS` at the top of the same file, change the first string. Keep all five entries:
-the last three rows show the controls in full and dim mode, and the credits.
+In `CAPTIONS` at the top of the same file, change the first string. Keep all seven entries:
+the others are the controls, the credits and the two flash messages. A long line gets cut off at its ends.
 
 ```blood
-const CAPTIONS: [str; 5] = ["YOUR NAME PRESENTS", "A WORLD DRAWN IN BLOOD", "ENTER  REPLAY    L  DIM    C  CREDITS    ESC  EXIT", "ENTER  REPLAY    L  FULL    C  CREDITS    ESC  EXIT", "ECLIPSE   /   DISTORX   /   C  BACK"]
+const CAPTIONS: [str; 7] = ["YOUR NAME PRESENTS", "A WORLD DRAWN IN BLOOD", "ENTER  REPLAY    L  DIM    C  CREDITS    ESC  EXIT", "ENTER  REPLAY    L  FULL    C  CREDITS    ESC  EXIT", "ECLIPSE   /   DISTORX   /   C  BACK", "BRIGHT FLASHES AHEAD    L  REDUCE THEM", "FLASHES REDUCED    L  TURN OFF"]
 ```
 
 Build again to see it:

@@ -6,3 +6,13 @@ test "a slow card gets fewer pixels and a fast one gets them back" {
     assert next_scale(1.0, 5000u32) == 1.0
     assert next_scale(0.45, 90000u32) == 0.45
 }
+
+test "the choice of fewer flashes is remembered" {
+    provide { std.sys.MemFs } {
+        assert !load_dim("settings.txt")?
+        save_dim("settings.txt", true)?
+        assert load_dim("settings.txt")?
+        save_dim("settings.txt", false)?
+        assert !load_dim("settings.txt")?
+    }
+}

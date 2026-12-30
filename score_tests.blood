@@ -17,6 +17,8 @@ test "the music builds, falls silent, bursts, and loops without a click" {
     }
     assert top > 0.6 && top < 0.9
     let opening = loudness(s, 1.0, 3.0)
+    // The drop is heard when it lands.
+    assert loudness(s, 1.0, 1.25) > loudness(s, 0.7, 0.95) * 2.0
     let climb = loudness(s, 14.5, 15.7)
     let hush = loudness(s, 16.4, 16.68)
     let burst = loudness(s, 16.75, 17.5)
