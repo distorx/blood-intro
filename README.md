@@ -24,7 +24,8 @@ film works, and then change it: your own title, your own timing, your own 3D obj
 
 > Blood is an early pre-alpha and changes between releases. This code was written and tested with
 > **Blood 0.0.28** on 64-bit Windows with a GTX 1080 Ti. It uses Direct3D 11, so it runs on Windows
-> only. The film has bright flashes.
+> only. The film has bright flashes and lightning; press `L` for fewer and
+> weaker ones (it is still not free of flashes).
 
 ## 1. Install and run it
 
@@ -49,13 +50,14 @@ blood build blood_intro.main --release -o blood-intro.exe
 .\blood-intro.exe
 ```
 
-The first start can take about 10 seconds, because your graphics driver has to translate the shader.
+The first start can take 10 seconds or more, because your graphics driver has to translate the shader.
 After that it is quick.
 
 | Key | Does |
 |---|---|
 | `Enter` | Play again from the start |
 | `F` | Full screen or window |
+| `L` | Fewer and weaker flashes, or all of them again. The film remembers your choice |
 | `Esc` | Quit |
 
 To install it with Start menu and desktop shortcuts, run
@@ -187,7 +189,7 @@ All of this is in `win/scene.hlsl`.
 `map` returns the distance to the nearest solid thing, and a number that says what it is: 1 rock,
 2 gate, 3 core, 4 title. Each has its own function, and the smallest distance wins.
 
-The core is eight balls. `smin` is a *soft* minimum: where two balls come close, their surfaces melt
+The core is eight balls, and six streams that wind up to it from the sea. `smin` is a *soft* minimum: where two balls come close, their surfaces melt
 together. That is what makes it look like liquid.
 
 ### Step 2: turn flat letters into 3D
@@ -215,7 +217,7 @@ reflections.
 ### Step 6: make it look like film
 
 `down_ps` and `up_ps` shrink the bright parts and spread them out again, which makes the glow.
-`final_ps` adds that glow, the flash, darker corners, the captions and some film grain.
+`final_ps` adds that glow, light rays, the flash, darker corners, the captions and some film grain.
 
 ## 5. Make it yours
 
@@ -229,6 +231,19 @@ Remove-Item Env:INTRO_SHOT
 ```
 
 ![The title changed to VENOM, with a stone ring behind it](docs/ring.jpg)
+
+### Record a video
+
+With [ffmpeg](https://ffmpeg.org) installed, this draws 32 seconds frame by frame, so the video is smooth even
+on a slow computer. It has to go through `cmd`, because PowerShell can damage pictures sent from one
+program to another:
+
+```powershell
+$env:INTRO_RECORD = "32"
+cmd /c "blood-intro.exe | ffmpeg -y -f image2pipe -framerate 60 -c:v bmp -i - -pix_fmt yuv420p picture.mp4"
+Remove-Item Env:INTRO_RECORD
+ffmpeg -i picture.mp4 -f f32le -ar 44100 -ac 2 -i music.f32 -c:v copy -shortest film.mp4
+```
 
 ### Your own title
 
@@ -245,8 +260,10 @@ because the picture has little room below the line.
 The captions are in `CAPTIONS`, at the top of the same file:
 
 ```blood
-const CAPTIONS: [str; 3] = ["YOUR NAME PRESENTS", "A WORLD DRAWN IN BLOOD", "PRESS ENTER"]
+const CAPTIONS: [str; 5] = ["YOUR NAME PRESENTS", "A WORLD DRAWN IN BLOOD", "PRESS ENTER", "FULL FLASHES", "FEWER FLASHES"]
 ```
+
+Keep all five. The last two are the answers to the `L` key.
 
 Build again to see it:
 
