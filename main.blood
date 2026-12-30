@@ -20,7 +20,7 @@ extern service Host {
 
 const KEY_QUIT: u32 = 1u32
 const KEY_AGAIN: u32 = 2u32
-const CAPTIONS: [str; 3] = ["DISTORX PRESENTS", "A WORLD DRAWN IN BLOOD", "PRESS ENTER"]
+const CAPTIONS: [str; 5] = ["DISTORX PRESENTS", "A WORLD DRAWN IN BLOOD", "ENTER  REPLAY    L  DIM    C  CREDITS    ESC  EXIT", "ENTER  REPLAY    L  FULL    C  CREDITS    ESC  EXIT", "ECLIPSE   /   DISTORX   /   C  BACK"]
 
 /// Draws the title and the captions and hands them to the shader.
 fn write_letters() -> bool needs { Host } {
@@ -30,14 +30,15 @@ fn write_letters() -> bool needs { Host } {
     let _ = Host.text(std.bytes.of_str("BLOOD").view_of(), std.bytes.of_str("Georgia").view_of(), 345u32, 6u32, 300u32, w.to_u32(), h.to_u32(), mut ink)
     let map = blood_intro.letters.distances(ink.view_of(), w, h)
     if Host.texture(0u32, w.to_u32(), h.to_u32(), map.view_of()) != 0 { return false }
-    // Three lines of 2048 by 128 pixels, one under the other.
-    let sheet = Vec.filled<f32>(2048 * 384, 0.0)
-    for k in 0..3u64 {
+    // Five rows, indexed by final_ps.
+    let sheet = Vec.filled<f32>(2048 * 640, 0.0)
+    for k in 0..5u64 {
+        let gap = if k < 2 { 22u32 } else { 5u32 }
         let line = Vec.filled<u8>(2048 * 128, 0u8)
-        let _ = Host.text(std.bytes.of_str(CAPTIONS[k]).view_of(), std.bytes.of_str("Georgia").view_of(), 62u32, 22u32, 84u32, 2048u32, 128u32, mut line)
+        let _ = Host.text(std.bytes.of_str(CAPTIONS[k]).view_of(), std.bytes.of_str("Georgia").view_of(), 62u32, gap, 84u32, 2048u32, 128u32, mut line)
         for i in 0..(2048 * 128) { sheet[k * 2048 * 128 + i] = line[i].to_f32() / 255.0 }
     }
-    Host.texture(1u32, 2048u32, 384u32, sheet.view_of()) == 0
+    Host.texture(1u32, 2048u32, 640u32, sheet.view_of()) == 0
 }
 
 /// A better scale for the 3D scene, given how long the graphics card took: high quality when there
@@ -55,15 +56,28 @@ fn play() -> u8 needs { Host, std.sys.Stdio } {
     let n: u64 = 0
     let low: f32 = 1.0
     let first = start
+    let dim = false
+    let credits = false
     loop {
         let keys = Host.poll()
         if keys & KEY_QUIT != 0u32 { break }
         if keys & KEY_AGAIN != 0u32 {
+            credits = false
             start = std.perf.now_ns()
             Host.play()
         }
         let t = ((std.perf.now_ns() - start).to_f64() / 1000000000.0).to_f32()
         let p = blood_intro.film.params(t, Host.width().to_f32(), Host.height().to_f32(), scale)
+        if keys & 4u32 != 0u32 { dim = !dim }
+        if keys & 8u32 != 0u32 && t >= blood_intro.film.REST { credits = !credits }
+        if dim {
+            p[25] = 1.0
+            p[12] *= 0.08
+            p[18] = 0.0
+            p[15] *= 0.55
+            p[23] *= 0.45
+        }
+        if credits { p[26] = 1.0 }
         if Host.frame(p, 1u32) != 0 { return 3u8 }
         scale = next_scale(scale, Host.gpu_us())
         low = std.f32.min(low, scale)
