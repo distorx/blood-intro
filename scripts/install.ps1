@@ -24,13 +24,20 @@ foreach ($f in $links) {
     $s = $shell.CreateShortcut($f)
     $s.TargetPath = $exe
     $s.WorkingDirectory = $dir
-    $s.Description = 'Blood: a 3D game opening'
+    $s.Description = 'Blood Intro: Eclipse Edition'
     $s.Save()
 }
 "Installed: $exe"
 # Draw one hidden picture, so the shaders are compiled now and the first real start is quick.
-$shot = Join-Path $env:TEMP 'shot10.bmp'
-$env:INTRO_SHOT = '10'
-Start-Process $exe -WorkingDirectory $env:TEMP -Wait
-Remove-Item Env:INTRO_SHOT
-if (Test-Path $shot) { Remove-Item $shot }
+$tmp = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+$previous = $env:INTRO_SHOT
+try {
+    $env:INTRO_SHOT = '10'
+    $run = Start-Process $exe -WorkingDirectory $tmp.FullName -Wait -PassThru
+    if ($run.ExitCode -ne 0 -or !(Test-Path (Join-Path $tmp.FullName 'shot10.bmp'))) {
+        throw 'The installed program could not render its test frame.'
+    }
+} finally {
+    $env:INTRO_SHOT = $previous
+    Remove-Item -LiteralPath $tmp.FullName -Recurse -Force
+}
