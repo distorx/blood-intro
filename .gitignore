@@ -9,3 +9,5 @@
 .blood/
 /blood_intro
 live.png
+*.f32
+*.mp4

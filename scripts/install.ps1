@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\BloodIntro'
 $links = @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop')) | ForEach-Object { Join-Path $_ 'Blood Intro.lnk' }
 if ($Uninstall) {
-    foreach ($f in $links + (Join-Path $dir 'blood-intro.exe')) { if (Test-Path $f) { Remove-Item $f } }
+    foreach ($f in $links + (Join-Path $dir 'blood-intro.exe') + (Join-Path $env:LOCALAPPDATA 'blood-intro-settings.txt')) { if (Test-Path $f) { Remove-Item $f } }
     if ((Test-Path $dir) -and -not (Get-ChildItem $dir)) { Remove-Item $dir }
     'Blood Intro removed.'
     return
@@ -24,7 +24,7 @@ foreach ($f in $links) {
     $s = $shell.CreateShortcut($f)
     $s.TargetPath = $exe
     $s.WorkingDirectory = $dir
-    $s.Description = 'Blood Intro: Eclipse Edition'
+    $s.Description = 'Blood: a 3D game opening'
     $s.Save()
 }
 "Installed: $exe"
