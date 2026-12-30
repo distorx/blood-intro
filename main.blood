@@ -49,14 +49,14 @@ pub fn next_scale(scale: f32, gpu_us: u32) -> f32 {
 }
 
 /// Plays the film until Esc. Enter starts it again.
-fn play() -> u8 needs { Host, std.sys.Stdio } {
+fn play(start_dim: bool) -> u8 needs { Host, std.sys.Stdio } {
     let start = std.perf.now_ns()
     Host.play()
     let scale: f32 = 0.85
     let n: u64 = 0
     let low: f32 = 1.0
     let first = start
-    let dim = false
+    let dim = start_dim
     let credits = false
     loop {
         let keys = Host.poll()
@@ -125,6 +125,6 @@ pub fn main() -> u8 {
         std.sys.Stdio.eprintln("open ${(t1 - t0) / 1000000} ms, letters ${(t2 - t1) / 1000000} ms, music ${(t3 - t2) / 1000000} ms")
         // Without a sound device the film plays silently.
         let _ = Host.sound(pcm.view_of(), blood_intro.score.loop_at().to_u32())
-        play()
+        play((std.sys.Env.var("INTRO_DIM") ?? "0") == "1")
     }
 }
