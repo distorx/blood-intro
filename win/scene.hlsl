@@ -199,9 +199,12 @@ float title(float3 p) {
     float d = min(max(w.x, w.y), 0) + length(max(w, 0)) - 0.07;
     // Drips hang from the baseline wherever a letter stands above them.
     if (q.y < -0.9) {
-        float cell = floor(q.x / 0.34), r = h1(cell * 1.37 + 2);
-        float x = (cell + 0.5 + (r - 0.5) * 0.4) * 0.34;
-        if (title_2d(float2(x, -1.22)) < -0.10 && r > 0.35) {
+        // A drip can hang over the edge of its own strip, so the strips on both sides count too.
+        float mid = floor(q.x / 0.34);
+        for (int i = -1; i <= 1; i++) {
+            float cell = mid + i, r = h1(cell * 1.37 + 2);
+            float x = (cell + 0.5 + (r - 0.5) * 0.4) * 0.34;
+            if (r <= 0.35 || title_2d(float2(x, -1.22)) >= -0.10) continue;
             float len = 1.55 * (r - 0.3) * smoothstep(0.0, 1.0, saturate((G.x - 1.6 - r * 2.0) * 0.45));
             float3 k = float3(q.x - x, q.y + 1.25, q.z + 0.30 - 0.5 * h1(cell + 9));
             float down = clamp(-k.y, 0, len);
@@ -312,9 +315,9 @@ float3 shade_wet(float3 p, float3 rd, float id, float3 n, bool full) {
         c += float3(5.0, 0.48, 0.06) * hot * hot * smoothstep(0.02, 0.5, F.w);
         // Afterwards the seams glow faintly with every heartbeat.
         c += float3(2.4, 0.20, 0.03) * smoothstep(0.035, 0, abs(w - 0.75)) * E.w * smoothstep(0.35, 0.05, F.w);
-        // A bright line sweeps across the letters now and then.
+        // A warm light sweeps across the letters now and then, but not over the drips.
         float s = p.x + p.y * 0.6 - (frac(TIME / 6 - 0.55) * 60 - 18);
-        c += float3(1.2, 0.5, 0.4) * exp(-s * s * 5) * saturate(-n.z + 0.3) * step(0.98, E.y);
+        c += float3(0.42, 0.12, 0.05) * exp(-s * s * 7) * saturate(-n.z + 0.3) * step(0.98, E.y) * smoothstep(-1.45, -1.0, p.y - TITLE.y);
     }
     return c;
 }
